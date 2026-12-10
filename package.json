@@ -6,5 +6,5 @@
   "type": "module",
   "license": "MIT",
   "engines": { "node": ">=22" },
-  "scripts": { "start": "node server.js", "test": "node --test" }
+  "scripts": { "start": "node server.js", "test": "node --test", "test:live": "node scripts/live-smoke.js" }
 }

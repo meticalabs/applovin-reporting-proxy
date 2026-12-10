@@ -93,6 +93,22 @@ npm test
 
 Tests exercise the HTTP server with a controlled upstream, covering key/package isolation, malformed and duplicate parameters, CSV/JSON forwarding, upstream failures before and after the first response byte, redirects, full-response timeouts, large streams under backpressure, client cancellation, and empty responses. An optional GitHub Actions workflow for Node.js 22 and 24 is provided in `docs/github-actions-test.yml`; move it to `.github/workflows/test.yml` using a credential with workflow permission to enable CI.
 
+The suite also uses real local HTTP sockets to check compressed responses, truncated bodies, upstream resets, cancellation before headers, and raw request-target parsing. It does not contact AppLovin or require a reporting key.
+
+### Live smoke test
+
+To verify your real account, set `APPLOVIN_API_KEY` through your usual secret environment, then run:
+
+```sh
+TEST_PACKAGE_NAME=com.example.game \
+TEST_DENIED_PACKAGE_NAME=com.example.othergame \
+npm run test:live
+```
+
+Both packages must have data under that reporting key for the test day. `TEST_DATE` defaults to yesterday in UTC; set it to a complete day within the API's reporting window if needed. The test checks direct access to both packages, starts a temporary proxy using the documented CLI and a private temporary mapping, compares JSON and CSV responses byte for byte, checks isolation between two proxy keys, and verifies upstream error forwarding. It stops the proxy and removes the mapping on completion. It prints check results only, without credentials or report bodies, and makes no account changes. Live reporting can change between requests; if byte comparison fails, investigate the direct responses before treating it as a proxy defect.
+
+AppLovin CSV headings can use capitalization such as `Day` and `Package_name`; the proxy preserves them as received. Read the header row instead of assuming JSON field-name casing.
+
 ## License
 
 MIT. This is an independent project, not an official AppLovin product.
