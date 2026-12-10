@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env.*
+!.env.example
+access-keys*.json
+!access-keys.example.json
+*.log
