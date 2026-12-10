@@ -39,7 +39,7 @@ for (const [label, config] of [
 ]) test(`configuration rejects ${label}`, () => assert.throws(() => validateAccessKeys(config)));
 
 test('requires separate server credentials and independent proxy keys', () => {
-  for (const options of [{ reportKey: '' }, { managementKey: '' }, { reportKey: 'client' }]) {
+  for (const options of [{ reportKey: '' }, { managementKey: '' }, { reportKey: 'client' }, { reportKey: ' report ' }, { managementKey: 'management\n' }]) {
     assert.throws(() => createProxy({ accessKeys: { client: entry() }, reportKey: 'report', managementKey: 'management', ...options }));
   }
 });
@@ -348,8 +348,10 @@ test('JSON-escaped secrets are blocked even alongside malformed URL escapes', as
 });
 
 test('URL-escaped credentials cannot hide alongside a literal percent sign', async t => {
-  const f = await fixture(t, { handler: () => new Response('{"error":"%72eal-report-secret","message":"100%"}', { status: 400 }) });
-  assert.equal((await f.get()).status, 502);
+  for (const encoded of ['%72eal-report-secret', '%252572eal-report-secret']) {
+    const f = await fixture(t, { handler: () => new Response(JSON.stringify({ error: encoded, message: '100%' }), { status: 400 }) });
+    assert.equal((await f.get()).status, 502);
+  }
 });
 
 test('oversized POST is rejected before the update is forwarded', async t => {

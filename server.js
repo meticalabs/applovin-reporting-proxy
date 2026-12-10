@@ -34,7 +34,7 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
   ownershipTtlMs = 60_000, fetchImpl = fetch, now = Date.now }) {
   let permissions = validateAccessKeys(accessKeys);
   const secrets = [reportKey, managementKey];
-  if (secrets.some(key => typeof key !== 'string' || !key.trim())) throw new Error('Both AppLovin credentials are required');
+  if (secrets.some(key => typeof key !== 'string' || !key.trim() || key !== key.trim())) throw new Error('Both AppLovin credentials must be nonempty and unpadded');
   if ([...permissions.keys()].some(key => secrets.includes(key))) throw new Error('Proxy keys must be independent');
   if (basePath && (!/^\/[A-Za-z0-9_/-]+$/.test(basePath) || basePath.endsWith('/') || basePath.includes('//'))) throw new Error('Invalid BASE_PATH');
   for (const value of [timeoutMs, maxResponseBytes, maxRequestBytes, ownershipTtlMs]) {
