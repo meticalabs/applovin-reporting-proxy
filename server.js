@@ -106,6 +106,11 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
           for (let offset = 0; ;) {
             if (offset >= 100_000) throw new ProxyError(502, 'Ad-unit catalogue exceeds configured lookup limit');
             const catalogue = await upstream(`/mediation/v1/ad_units?limit=1000&offset=${offset}`, { apiGroup: 'mediation' });
+            if (catalogue.status === 429) {
+              const retryAfter = catalogue.headers.get('retry-after');
+              const headers = retryAfter && !leaksCredential(retryAfter, secrets) ? { 'Retry-After': retryAfter } : {};
+              throw new ProxyError(429, 'Unable to resolve ad-unit ownership', headers, 429);
+            }
             if (catalogue.status !== 200) throw new ProxyError(502, 'Unable to resolve ad-unit ownership', {}, catalogue.status);
             let units;
             try { units = JSON.parse(catalogue.body); } catch { throw new ProxyError(502, 'Invalid ad-unit catalogue'); }
