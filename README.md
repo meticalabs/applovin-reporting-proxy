@@ -36,7 +36,7 @@ Get both credentials from your AppLovin account's Keys page. Supply them through
 cp access-keys.example.json access-keys.json
 # Edit the private file: replace the example key and app pairs.
 # Inject APPLOVIN_REPORT_KEY and APPLOVIN_MANAGEMENT_KEY from your secret manager.
-npm start
+node server.js
 ```
 
 No `npm install` is necessary. The private configuration looks like this:
@@ -131,7 +131,7 @@ The only operational route is unauthenticated `GET {base}/_proxy/health`, return
 
 ## Revocation, quotas and errors
 
-Configuration is loaded at startup. After atomically replacing the private JSON file, send `SIGHUP` to reload it, or restart the service. A valid reload takes effect for new requests immediately; requests already authorized may finish. Invalid replacements are rejected and the previous configuration remains active. Set `revoked: true`, remove a key, or give it an expiry to end access. Keep a revoked entry if you want the explicit “revoked” response instead of “unknown”.
+Configuration is loaded at startup. After atomically replacing the private JSON file, send `SIGHUP` to the `node` process to reload it, or restart the service. An `npm start` wrapper exits on `SIGHUP` without forwarding it, so the previous configuration stays active. A valid reload takes effect for new requests immediately; requests already authorized may finish. Invalid replacements are rejected and the previous configuration remains active. Set `revoked: true`, remove a key, or give it an expiry to end access. Keep a revoked entry if you want the explicit “revoked” response instead of “unknown”.
 
 Reporting and mediation quotas are independent, per consumer. The example/default quotas are **local policy choices**, not a claim about AppLovin's reporting allowance. An additional account-wide limiter allows at most 2,000 mediation upstream requests per rolling hour. Ownership lookups count too. Local throttles include `Retry-After` and `X-RateLimit-Remaining`. Quota history survives configuration reloads.
 
