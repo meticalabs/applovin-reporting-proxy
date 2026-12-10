@@ -1,4 +1,21 @@
 {
-  "replace-with-a-random-proxy-key": ["com.example.game", "com.example.othergame"],
-  "replace-with-another-random-proxy-key": ["com.example.thirdgame"]
+  "replace-with-a-random-proxy-key": {
+    "apps": [
+      { "platform": "android", "package_name": "com.example.game" },
+      { "platform": "android", "package_name": "com.example.othergame" }
+    ],
+    "endpoints": [
+      "GET /maxReport",
+      "GET /max/userAdRevenueReport",
+      "GET /mediation/v1/ad_units",
+      "GET /mediation/v1/ad_unit/{id}",
+      "POST /mediation/v1/ad_unit/{id}",
+      "GET /mediation/v1/ad_unit_experiment/{id}"
+    ],
+    "rate_limits": {
+      "reporting": { "requests": 600, "window_seconds": 3600 },
+      "mediation": { "requests": 1000, "window_seconds": 3600 }
+    },
+    "revoked": false
+  }
 }

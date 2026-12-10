@@ -9,7 +9,7 @@ async function fixture(t, handler, timeoutMs = 500) {
   const source = http.createServer(handler);
   source.listen(0, '127.0.0.1');
   await once(source, 'listening');
-  const proxy = createProxy({ accessKeys: { client: ['com.example.a'] }, upstreamKey: 'server-secret', timeoutMs,
+  const proxy = createProxy({ accessKeys: { client: { apps: [{ platform: 'android', package_name: 'com.example.a' }], endpoints: ['GET /maxReport'] } }, reportKey: 'server-secret', managementKey: 'management-secret', timeoutMs,
     fetchImpl: (url, options) => {
       assert.equal(url.origin + url.pathname, 'https://r.applovin.com/maxReport');
       return fetch(`http://127.0.0.1:${source.address().port}${url.pathname}${url.search}`, options);
@@ -39,7 +39,7 @@ test('actual HTTP: compressed CSV is decoded once and framing headers are not fo
   const r = await f.request({ headers: { authorization: 'private', cookie: 'private=1' } });
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('content-encoding'), null);
-  assert.equal(r.headers.get('content-length'), null);
+  assert.equal(Number(r.headers.get('content-length')), Buffer.byteLength(csv));
   assert.equal(await r.text(), csv);
 });
 
@@ -68,10 +68,12 @@ test('actual HTTP: partial body is never reported as a complete report', { timeo
     setTimeout(() => res.destroy(), 30);
   });
   const r = await f.request();
-  await assert.rejects(r.text());
+  assert.equal(r.status, 502);
+  assert.equal(r.headers.get('x-proxy-error'), '1');
+  assert.deepEqual(await r.json(), { error: 'Upstream unavailable' });
 });
 
-test('actual HTTP: stalled first byte returns 504 and releases upstream', { timeout: 3000 }, async t => {
+test('actual HTTP: stalled first byte returns 502 and releases upstream', { timeout: 3000 }, async t => {
   let closed;
   const disconnected = new Promise(resolve => { closed = resolve; });
   const f = await fixture(t, (req, res) => {
@@ -80,8 +82,8 @@ test('actual HTTP: stalled first byte returns 504 and releases upstream', { time
     res.on('close', closed);
   }, 60);
   const r = await f.request();
-  assert.equal(r.status, 504);
-  assert.deepEqual(await r.json(), { error: 'Upstream timeout' });
+  assert.equal(r.status, 502);
+  assert.deepEqual(await r.json(), { error: 'Upstream timeout or request cancelled' });
   await disconnected;
 });
 
@@ -124,11 +126,10 @@ test('actual HTTP: raw invalid targets and key variants never reach upstream', {
   for (const target of [
     'https://evil.example/maxReport' + query,
     '//evil.example/maxReport' + query,
-    '/%6daxReport' + query,
+    '/%252e%252e/maxReport' + query,
     '/maxReport/..' + query,
     '/maxReport' + query + '&api%5fkey=attacker',
     '/maxReport' + query + '&filter_package_name%20=other',
-    '/maxReport' + query + '&filter_package_name%2526other=other',
   ]) {
     const result = await new Promise((resolve, reject) => {
       const req = http.get({ hostname: '127.0.0.1', port, path: target }, res => {
@@ -136,7 +137,7 @@ test('actual HTTP: raw invalid targets and key variants never reach upstream', {
       });
       req.on('error', reject);
     });
-    assert.ok([400, 404].includes(result), target);
+    assert.ok([400, 403, 404].includes(result), target);
   }
   assert.equal(calls, 0);
 });

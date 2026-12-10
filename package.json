@@ -1,8 +1,8 @@
 {
   "name": "applovin-reporting-proxy",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "A minimal package-scoped proxy for the AppLovin MAX Reporting API",
+  "description": "A scoped AppLovin MAX reporting and mediation wrapper for Metica SmartFloor",
   "type": "module",
   "license": "MIT",
   "engines": { "node": ">=22" },
