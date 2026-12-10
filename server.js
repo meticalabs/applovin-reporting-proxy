@@ -41,7 +41,35 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
     if (!Number.isSafeInteger(value) || value < 1) throw new Error('Invalid resource limit');
   }
   const consume = quotaLimiter(now);
-  let owners = new Map(), ownersUntil = 0;
+  let owners = new Map(), ownersUntil = 0, ownersRefresh = null;
+  const refreshOwners = async upstream => {
+    const refreshed = new Map();
+    // Ownership lookups are account reads, never the requested write. They
+    // consume mediation quota and never leave the proxy unfiltered.
+    for (let offset = 0; ;) {
+      if (offset >= 100_000) throw new ProxyError(502, 'Ad-unit catalogue exceeds configured lookup limit');
+      const catalogue = await upstream(`/mediation/v1/ad_units?limit=1000&offset=${offset}`, { apiGroup: 'mediation' });
+      if (catalogue.status === 429) {
+        const retryAfter = catalogue.headers.get('retry-after');
+        const headers = retryAfter && !leaksCredential(retryAfter, secrets) ? { 'Retry-After': retryAfter } : {};
+        throw new ProxyError(429, 'Unable to resolve ad-unit ownership', headers, 429);
+      }
+      if (catalogue.status !== 200) throw new ProxyError(502, 'Unable to resolve ad-unit ownership', {}, catalogue.status);
+      let units;
+      try { units = JSON.parse(catalogue.body); } catch { throw new ProxyError(502, 'Invalid ad-unit catalogue'); }
+      if (!Array.isArray(units)) throw new ProxyError(502, 'Invalid ad-unit catalogue');
+      for (const item of units) {
+        if (!item || typeof item.id !== 'string' || typeof item.platform !== 'string' || typeof item.package_name !== 'string' || refreshed.has(item.id)) {
+          throw new ProxyError(502, 'Invalid ad-unit catalogue');
+        }
+        refreshed.set(item.id, { platform: item.platform.toLowerCase(), package_name: item.package_name });
+      }
+      if (!units.length) break;
+      offset += units.length;
+    }
+    owners = refreshed;
+    ownersUntil = now() + ownershipTtlMs;
+  };
 
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -99,33 +127,12 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
 
       const unit = /^\/mediation\/v1\/(?:ad_unit|ad_unit_experiment)\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(path);
       if (unit) {
+        while (ownersRefresh) {
+          try { await ownersRefresh; } catch (error) { if (error.upstreamStatus) throw error; }
+        }
         if (ownersUntil <= now()) {
-          const refreshed = new Map();
-          // Ownership lookups are account reads, never the requested write. They
-          // consume mediation quota and never leave the proxy unfiltered.
-          for (let offset = 0; ;) {
-            if (offset >= 100_000) throw new ProxyError(502, 'Ad-unit catalogue exceeds configured lookup limit');
-            const catalogue = await upstream(`/mediation/v1/ad_units?limit=1000&offset=${offset}`, { apiGroup: 'mediation' });
-            if (catalogue.status === 429) {
-              const retryAfter = catalogue.headers.get('retry-after');
-              const headers = retryAfter && !leaksCredential(retryAfter, secrets) ? { 'Retry-After': retryAfter } : {};
-              throw new ProxyError(429, 'Unable to resolve ad-unit ownership', headers, 429);
-            }
-            if (catalogue.status !== 200) throw new ProxyError(502, 'Unable to resolve ad-unit ownership', {}, catalogue.status);
-            let units;
-            try { units = JSON.parse(catalogue.body); } catch { throw new ProxyError(502, 'Invalid ad-unit catalogue'); }
-            if (!Array.isArray(units)) throw new ProxyError(502, 'Invalid ad-unit catalogue');
-            for (const item of units) {
-              if (!item || typeof item.id !== 'string' || typeof item.platform !== 'string' || typeof item.package_name !== 'string' || refreshed.has(item.id)) {
-                throw new ProxyError(502, 'Invalid ad-unit catalogue');
-              }
-              refreshed.set(item.id, { platform: item.platform.toLowerCase(), package_name: item.package_name });
-            }
-            if (!units.length) break;
-            offset += units.length;
-          }
-          owners = refreshed;
-          ownersUntil = now() + ownershipTtlMs;
+          ownersRefresh = refreshOwners(upstream).finally(() => { ownersRefresh = null; });
+          await ownersRefresh;
         }
         const owner = owners.get(unit[1]);
         if (!owner || !permission.pairs.has(pair(owner))) throw new ProxyError(403, 'Ad unit outside key scope');
