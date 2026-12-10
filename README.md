@@ -91,7 +91,7 @@ The container runs as the non-root `node` user. Ensure the mounted config is rea
 npm test
 ```
 
-Tests exercise the HTTP server with a controlled upstream, covering key/package isolation, malformed and duplicate parameters, CSV/JSON forwarding, upstream failures, redirects, and full-response timeouts. CI runs on Node.js 22 and 24.
+Tests exercise the HTTP server with a controlled upstream, covering key/package isolation, malformed and duplicate parameters, CSV/JSON forwarding, upstream failures, redirects, and full-response timeouts. An optional GitHub Actions workflow for Node.js 22 and 24 is provided in `docs/github-actions-test.yml`; move it to `.github/workflows/test.yml` using a credential with workflow permission to enable CI.
 
 ## License
 
