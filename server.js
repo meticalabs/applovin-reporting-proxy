@@ -103,7 +103,7 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
           const refreshed = new Map();
           // Ownership lookups are account reads, never the requested write. They
           // consume mediation quota and never leave the proxy unfiltered.
-          for (let offset = 0; ; offset += 1000) {
+          for (let offset = 0; ;) {
             if (offset >= 100_000) throw new ProxyError(502, 'Ad-unit catalogue exceeds configured lookup limit');
             const catalogue = await upstream(`/mediation/v1/ad_units?limit=1000&offset=${offset}`, { apiGroup: 'mediation' });
             if (catalogue.status !== 200) throw new ProxyError(502, 'Unable to resolve ad-unit ownership', {}, catalogue.status);
@@ -116,7 +116,8 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
               }
               refreshed.set(item.id, { platform: item.platform.toLowerCase(), package_name: item.package_name });
             }
-            if (units.length < 1000) break;
+            if (!units.length) break;
+            offset += units.length;
           }
           owners = refreshed;
           ownersUntil = now() + ownershipTtlMs;

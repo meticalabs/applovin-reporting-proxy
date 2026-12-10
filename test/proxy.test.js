@@ -198,13 +198,13 @@ test('all mediation single routes resolve ownership before reads or full byte-fo
   assert.equal((await f.get('/mediation/v1/ad_unit_experiment/b')).status, 403);
   assert.equal((await f.get('/mediation/v1/ad_unit/unknown')).status, 403);
   assert.equal(f.calls.length, count);
-  assert.equal(f.calls.filter(c => c.url.pathname.endsWith('/ad_units')).length, 1);
+  assert.equal(f.calls.filter(c => c.url.pathname.endsWith('/ad_units')).length, 2);
 });
 
 test('cold out-of-scope ad unit triggers only a catalogue read, never the target operation', async t => {
   const f = await fixture(t, { handler: url => json([{ id: 'b', ...ios }].slice(Number(url.searchParams.get('offset')))) });
   assert.equal((await f.get('/mediation/v1/ad_unit/b', { method: 'POST', body: '{}' })).status, 403);
-  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].url.pathname, '/mediation/v1/ad_units'); assert.equal(f.calls[0].method, 'GET');
+  assert.equal(f.calls.length, 2); assert.equal(f.calls[0].url.pathname, '/mediation/v1/ad_units'); assert.equal(f.calls[0].method, 'GET');
 });
 
 test('changed upstream owner is never disclosed', async t => {
@@ -358,7 +358,7 @@ test('oversized POST is rejected before the update is forwarded', async t => {
   const f = await fixture(t, { maxRequestBytes: 4, handler: url => json([{ id: 'a', ...android }].slice(Number(url.searchParams.get('offset')))) });
   const r = await f.get('/mediation/v1/ad_unit/a', { method: 'POST', body: '{"large":true}' });
   assert.equal(r.status, 413);
-  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'GET');
+  assert.equal(f.calls.length, 2); assert.equal(f.calls[0].method, 'GET');
 });
 
 test('incomplete POST times out without forwarding any update', { timeout: 3000 }, async t => {
@@ -369,7 +369,7 @@ test('incomplete POST times out without forwarding any update', { timeout: 3000 
     });
     request.on('error', reject); request.write('{');
   });
-  assert.equal(status, 408); assert.equal(f.calls.length, 1);
+  assert.equal(status, 408); assert.equal(f.calls.length, 2);
 });
 
 test('internal ownership lookup consumes quota before the target request', async t => {
@@ -386,5 +386,5 @@ test('owner catalogue pagination continues before resolving the requested unit',
     return json({ id: 'target', ...android });
   } });
   assert.equal((await f.get('/mediation/v1/ad_unit/target')).status, 200);
-  assert.equal(f.calls.length, 3); assert.equal(f.calls[1].url.searchParams.get('offset'), '1000');
+  assert.equal(f.calls.length, 4); assert.equal(f.calls[1].url.searchParams.get('offset'), '1000');
 });
