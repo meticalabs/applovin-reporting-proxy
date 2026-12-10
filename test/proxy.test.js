@@ -135,3 +135,72 @@ test('invalid configurations fail closed', () => {
   assert.throws(() => createProxy({ accessKeys: { key: ['com.example.a'] }, upstreamKey: '' }));
   assert.throws(() => createProxy({ accessKeys: { key: ['com.example.a'] }, upstreamKey: 'secret', timeoutMs: 0 }));
 });
+
+test('timeout before the first body byte returns JSON 504 instead of resetting the connection', async t => {
+  const f = await fixture(t, (_url, { signal }) => new Response(new ReadableStream({
+    start(controller) {
+      signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+    },
+  }), { headers: { 'content-type': 'text/csv' } }), { timeoutMs: 30 });
+  const response = await f.request();
+  assert.equal(response.status, 504);
+  assert.equal(response.headers.get('content-type'), 'application/json');
+  assert.deepEqual(await response.json(), { error: 'Upstream timeout' });
+});
+
+test('body failure before the first byte returns JSON 502 without leaking the upstream error', async t => {
+  const f = await fixture(t, () => new Response(new ReadableStream({
+    start(controller) { controller.error(new Error('secret-upstream-key')); },
+  })));
+  const response = await f.request();
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: 'Upstream unavailable' });
+});
+
+test('large streamed responses preserve every byte under backpressure', async t => {
+  const chunk = new Uint8Array(128 * 1024).fill(97);
+  let chunks = 0;
+  const f = await fixture(t, () => new Response(new ReadableStream({
+    pull(controller) {
+      if (chunks++ < 32) controller.enqueue(chunk);
+      else controller.close();
+    },
+  }), { headers: { 'content-type': 'text/csv' } }));
+  const response = await f.request();
+  assert.equal(response.status, 200);
+  const body = new Uint8Array(await response.arrayBuffer());
+  assert.equal(body.length, 32 * chunk.length);
+  assert.ok(body.every(byte => byte === 97));
+});
+
+test('client cancellation aborts the upstream and leaves the server usable', async t => {
+  let aborted;
+  const cancellation = new Promise(resolve => { aborted = resolve; });
+  const f = await fixture(t, (_url, { signal }) => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('partial'));
+      signal.addEventListener('abort', () => {
+        aborted();
+        controller.error(signal.reason);
+      }, { once: true });
+    },
+  })));
+  const controller = new AbortController();
+  const response = await f.request(base, { signal: controller.signal });
+  await response.body.getReader().read();
+  controller.abort();
+  let timer;
+  try {
+    await Promise.race([cancellation, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Upstream not cancelled')), 1000);
+    })]);
+  } finally { clearTimeout(timer); }
+  assert.equal((await f.request('/unknown')).status, 404);
+});
+
+test('an empty upstream response terminates normally', async t => {
+  const f = await fixture(t, () => new Response(null, { status: 204 }));
+  const response = await f.request();
+  assert.equal(response.status, 204);
+  assert.equal(await response.text(), '');
+});

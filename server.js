@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { once } from 'node:events';
 
 const UPSTREAM = 'https://r.applovin.com/maxReport';
 const PACKAGE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -68,8 +68,14 @@ export function createProxy({ accessKeys, upstreamKey, timeoutMs = 30_000, fetch
         const value = response.headers.get(name);
         if (value) res.setHeader(name, value);
       }
-      if (response.body) await pipeline(Readable.fromWeb(response.body), res);
-      else res.end();
+      if (response.body) {
+        // pipeline() destroys the client socket even when no response has started.
+        // Keep it writable so early body failures can return a useful 502/504.
+        for await (const chunk of Readable.fromWeb(response.body, { signal: controller.signal })) {
+          if (!res.write(chunk)) await once(res, 'drain', { signal: controller.signal });
+        }
+      }
+      res.end();
     } catch {
       if (res.destroyed) return;
       if (res.headersSent) res.destroy();
