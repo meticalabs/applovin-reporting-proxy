@@ -24,7 +24,7 @@ Routing is based on the path after an optional constant base prefix:
 
 The router has no fixed endpoint table. New read endpoints can be granted through configuration. Successful responses must expose app identity in the supported native JSON/CSV forms so scope can be checked. Only `POST /mediation/v1/ad_unit/{id}` can be granted write access.
 
-Request bodies pass through byte for byte. Unknown fields and the complete `ad_network_settings` payload are retained; the proxy does not copy AppLovin's update schema. Query parameters keep their original order, values and encoding, except for replacing authentication and injecting missing scope selectors. This includes dates, columns, filters, sorts, pagination, `having`, `not_zero` and `aggregated`. AppLovin validates its own reporting windows and request bodies.
+Request bodies pass through byte for byte. Unknown fields and the complete `ad_network_settings` payload are retained; the proxy does not copy AppLovin's update schema. An update body must be one UTF-8 JSON object without `Content-Encoding`, repeated top-level fields or variant spellings of `id`, `platform` and `package_name` such as `ID`, otherwise it is rejected with `400`. Any of those three fields it contains must match the ad unit in the path and its owning app, otherwise it is rejected with `403`. Query parameters keep their original order, values and encoding, except for replacing authentication and injecting missing scope selectors. This includes dates, columns, filters, sorts, pagination, `having`, `not_zero` and `aggregated`. AppLovin validates its own reporting windows and request bodies.
 
 Native statuses, fields and response envelopes are retained. JSON/CSV rows outside scope are removed; an existing JSON `count` is updated to the remaining row count. Kept rows retain numeric precision and field names. If no rows are removed, the response body is byte-identical to the upstream body. CSV headings and content type are preserved. Compressed upstream responses are decoded before checking and returned with fresh HTTP framing.
 
@@ -141,7 +141,7 @@ Proxy-originated errors are JSON, with `X-Proxy-Error: 1`:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | Ambiguous authentication/scope syntax or an ambiguous user-level app selection |
+| `400` | Ambiguous authentication/scope syntax, an unverifiable ad-unit update body or an ambiguous user-level app selection |
 | `401` | Key missing, unknown, revoked or expired; the message distinguishes these |
 | `403` | App pair, ad unit or method/path outside scope |
 | `404` | Wrong base prefix or unknown reserved operational route |

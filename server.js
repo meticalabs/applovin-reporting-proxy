@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { ProxyError, pair, parseTarget, quotaLimiter, reportingScope, rowAllowed, validateAccessKeys } from './lib/policy.js';
-import { filterResponse, leaksCredential } from './lib/response.js';
+import { filterResponse, leaksCredential, objectFields } from './lib/response.js';
 export { validateAccessKeys } from './lib/policy.js';
 
 const ORIGINS = { reporting: 'https://r.applovin.com', mediation: 'https://o.applovin.com' };
@@ -27,6 +27,25 @@ function requestBody(req, signal, maxBytes) {
     signal.addEventListener('abort', aborted, { once: true });
     if (signal.aborted) aborted();
   });
+}
+
+function verifyAdUnitUpdate(body, unitId, owner) {
+  let text, update;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    update = JSON.parse(text);
+  } catch { throw new ProxyError(400, 'Ad-unit update must be UTF-8 JSON'); }
+  if (!update || typeof update !== 'object' || Array.isArray(update)) throw new ProxyError(400, 'Ad-unit update must be a JSON object');
+  let names;
+  try { names = objectFields(text, text.indexOf('{')).keys(); } catch { throw new ProxyError(400, 'Ad-unit update repeats a top-level field'); }
+  const expected = { id: unitId, platform: owner.platform, package_name: owner.package_name };
+  for (const name of names) {
+    const folded = name.toUpperCase().toLowerCase().replace(/[^a-z_]/g, '');
+    if (!Object.hasOwn(expected, folded)) continue;
+    if (folded !== name) throw new ProxyError(400, 'Ad-unit update respells an identity field');
+    const value = name === 'platform' && typeof update.platform === 'string' ? update.platform.toLowerCase() : update[name];
+    if (value !== expected[name]) throw new ProxyError(403, 'Ad-unit update names a different ad unit or app');
+  }
 }
 
 export function createProxy({ accessKeys, reportKey, managementKey, basePath = '', timeoutMs = 30_000,
@@ -128,11 +147,13 @@ export function createProxy({ accessKeys, reportKey, managementKey, basePath = '
 
       let body;
       if (req.method === 'POST') {
+        if (req.headers['content-encoding'] !== undefined) throw new ProxyError(400, 'Ad-unit update with Content-Encoding cannot be verified');
         // Keep the bytes, including full ad_network_settings and unknown fields.
         body = await requestBody(req, controller.signal, maxRequestBytes);
+        verifyAdUnitUpdate(body, unit[1], scope.apps[0]);
       }
       const headers = {};
-      for (const name of ['content-type', 'content-encoding', 'accept', 'accept-language']) {
+      for (const name of ['content-type', 'accept', 'accept-language']) {
         if (req.headers[name]) headers[name] = req.headers[name];
       }
       const target = upstreamPath + (pieces.length ? '?' + pieces.join('&') : '');
