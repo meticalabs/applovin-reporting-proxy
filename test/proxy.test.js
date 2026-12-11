@@ -34,7 +34,7 @@ for (const [label, config] of [
   ['unknown platform', { [KEY]: entry([{ ...android, platform: 'windows' }]) }],
   ['wildcard package', { [KEY]: entry([{ ...android, package_name: '*' }]) }],
   ['missing endpoint permissions', { [KEY]: { apps: [android] } }],
-  ['a user-level report grant', { [KEY]: entry([android], { endpoints: ['GET /maxReport', 'GET /max/userAdRevenueReport'] }) }],
+  ['a user-level report grant without its settings', { [KEY]: entry([android], { endpoints: ['GET /maxReport', 'GET /max/userAdRevenueReport'] }) }],
   ['a mediation read grant', { [KEY]: entry([android], { endpoints: ['GET /mediation/v1/ad_units'] }) }],
   ['an ad-unit write grant', { [KEY]: entry([android], { endpoints: ['POST /mediation/v1/ad_unit/{id}'] }) }],
   ['another reporting path', { [KEY]: entry([android], { endpoints: ['GET /newReportingApi'] }) }],

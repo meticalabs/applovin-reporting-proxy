@@ -4,7 +4,7 @@ Metica SmartFloor needs to read MAX revenue reports for selected apps. This prox
 
 You run the service and give Metica an independent proxy key. Each key grants access to specific **platform/package-name pairs**. You can change or revoke that access without rotating your AppLovin key. Metica calls the native MAX revenue report path with your base URL.
 
-The proxy is **reporting-only**. It serves one operation, `GET /maxReport`, and uses only the AppLovin **Report Key**. It has no mediation, ad-unit, floor-update or user-level report routes, and it never holds the Management Key.
+The proxy is **reporting-only**. It serves `GET /maxReport` and, for keys that are explicitly configured for it, `GET /max/userAdRevenueReport`. It uses only the AppLovin **Report Key**. It has no mediation, ad-unit or floor-update routes, and it never holds the Management Key.
 
 The implementation uses Node.js 22 or newer, with no external dependencies, database or UI.
 
@@ -13,14 +13,41 @@ The implementation uses Node.js 22 or newer, with no external dependencies, data
 | Method | Native path | Purpose |
 | --- | --- | --- |
 | GET | `/maxReport` | Revenue, eCPM, impressions and fill rate for the key's apps |
+| GET | `/max/userAdRevenueReport` | Per-user ad revenue for one configured app (off by default; see User-level report) |
 
-Requests go to `https://r.applovin.com/maxReport`, authenticated with your **Report Key** in `api_key`. Any other method or path returns `403` for a valid key and is never forwarded.
+Report requests go to `https://r.applovin.com/maxReport`, authenticated with your **Report Key** in `api_key`. Any other method or path returns `403` for a valid key and is never forwarded.
 
-Every request must include `package_name` and `platform` in `columns`, so each returned row can be checked against the key's app pairs. Requests without both columns return `400`. Aggregates without these two columns are not available through the proxy.
+Every `/maxReport` request must include `package_name` and `platform` in `columns`, so each returned row can be checked against the key's app pairs. Requests without both columns return `400`. Aggregates without these two columns are not available through the proxy.
 
-Supported query parameters are the documented report parameters: `columns`, `start`, `end`, `format`, `limit`, `offset`, `not_zero`, `filter_<column>` and `sort_<column>`, plus `having`. Each parameter is given once, as a plain `name=value` pair with a lowercase name and a URL-encoded value. Values with a fixed format are checked: dates as `YYYY-MM-DD`, `format` as `json` or `csv`, `limit`/`offset` as integers, `not_zero` as `0` or `1`, and `sort_<column>` as `ASC` or `DESC`. Other parameters, repeated parameters and malformed queries return `400`. The proxy builds the AppLovin request from the checked values, in the order given. AppLovin still validates its own reporting windows and column combinations.
+For `/maxReport`, supported query parameters are the documented report parameters: `columns`, `start`, `end`, `format`, `limit`, `offset`, `not_zero`, `filter_<column>` and `sort_<column>`, plus `having`. Each parameter is given once, as a plain `name=value` pair with a lowercase name and a URL-encoded value. Values with a fixed format are checked: dates as `YYYY-MM-DD`, `format` as `json` or `csv`, `limit`/`offset` as integers, `not_zero` as `0` or `1`, and `sort_<column>` as `ASC` or `DESC`. Other parameters, repeated parameters and malformed queries return `400`. The proxy builds the AppLovin request from the checked values, in the order given. AppLovin still validates its own reporting windows and column combinations.
 
 Native statuses, fields and response envelopes are retained. Rows outside scope are removed from JSON `results` and CSV bodies; an existing JSON `count` is updated to the remaining row count. Kept rows retain their original bytes, numeric precision and field names. If no rows are removed, the response body is byte-identical to the upstream body. CSV headings and content type are preserved. A successful response whose rows cannot all be attributed to an app is refused with `502`.
+
+## User-level report
+
+`GET /max/userAdRevenueReport` is off unless a key has both the `GET /max/userAdRevenueReport` grant and a `user_level_report` section:
+
+```json
+"user_level_report": {
+  "app": { "platform": "android", "package_name": "com.example.game" },
+  "ad_unit_ids": ["0123456789abcdef"],
+  "columns": ["Ad Unit ID", "Impressions", "Revenue"]
+}
+```
+
+- `app` must be one of the key's own app pairs. Only this app is requested.
+- `ad_unit_ids` lists the approved MAX ad unit IDs of that app (letters and digits, compared exactly). A report that contains any other ad unit is refused as a whole, so add a new ad unit here, and reload the configuration, before it serves traffic.
+- `columns` lists the CSV columns the consumer may receive, from `Ad Unit ID`, `Placement`, `IDFA`, `IDFV`, `User Id`, `Impressions` and `Revenue`. It must include `Ad Unit ID`. The device and user identifiers `IDFA`, `IDFV` and `User Id` are returned only if you list them; list them only after the app owner has explicitly approved sharing them with this consumer.
+
+The caller sends `date` (`YYYY-MM-DD`). `aggregated`, `platform` and `application` may be sent, but only as `aggregated=true` and the configured platform and package name; other values return `400` or `403`, and other parameters return `400`. The proxy requests `https://r.applovin.com/max/userAdRevenueReport` for the configured app with `aggregated=true` (one row per user and ad unit) and your Report Key. AppLovin's reporting window (currently 45 days) and data availability (8 hours after the UTC day ends) apply.
+
+AppLovin answers with a signed download link. The proxy does not return it. It downloads the file itself, only over HTTPS from `applovin-externalreports.s3.amazonaws.com`, without following redirects, within the same `UPSTREAM_TIMEOUT_MS` deadline. The JSON answer is limited to 64 KiB and the downloaded (decompressed) file to `MAX_USER_LEVEL_BYTES`; a larger file returns `502`. The file must be valid UTF-8 CSV with exactly the seven aggregated columns above. Every row must name one of the approved ad units and have an integer impression count and a numeric revenue. If any check fails, the whole request returns `502` and no rows are returned. Otherwise the response is `200` with `Content-Type: text/csv; charset=utf-8`, containing only the configured columns in the configured order.
+
+This differs from AppLovin's native endpoint: callers receive the checked CSV directly, not JSON with `ad_revenue_report_url`. A consumer that expects the native JSON link must be changed. AppLovin error statuses (for example `400` or `429`) are kept, without the proxy-error marker, together with `Retry-After`; the native error body is replaced by a fixed JSON message. Each request uses the key's reporting quota.
+
+Only one user-level export runs at a time in each proxy process, across all keys. While one is running, another valid user-level request returns `429` with `X-Proxy-Error: 1` and `Retry-After: 30`, without contacting AppLovin and without using quota; retry after that delay. Invalid requests are still answered with `400`/`403` first. `/maxReport` requests are not affected. The slot is freed when the export has finished and its response has been sent, has failed, or the client has disconnected.
+
+An export holds the whole file in memory while it is checked. Plan for up to about ten times `MAX_USER_LEVEL_BYTES` of memory for it (an estimate), in addition to what concurrent `/maxReport` requests use. The 32 MiB default suits small apps; one row is written per user and ad unit, so raise the limit, together with the container's memory, for apps with many daily users.
 
 ## Configure and run
 
@@ -51,7 +78,7 @@ No `npm install` is necessary. The private configuration looks like this:
 }
 ```
 
-Platforms are `android`, `ios` or `fireos`. Package names are literal and case-sensitive. Android permission does not grant iOS permission for the same bundle/package name. `endpoints` must be `["GET /maxReport"]`; any other entry is rejected. Proxy keys must be at least 32 characters, and unknown fields are rejected. Optionally set `expires_at` to an ISO 8601 timestamp with a timezone.
+Platforms are `android`, `ios` or `fireos`. Package names are literal and case-sensitive. Android permission does not grant iOS permission for the same bundle/package name. `endpoints` may contain `GET /maxReport` and `GET /max/userAdRevenueReport` (the latter only with `user_level_report`, see above); any other entry is rejected. Proxy keys must be at least 32 characters, and unknown fields are rejected. Optionally set `expires_at` to an ISO 8601 timestamp with a timezone.
 
 | Environment variable | Purpose | Default |
 | --- | --- | --- |
@@ -61,7 +88,8 @@ Platforms are `android`, `ios` or `fireos`. Package names are literal and case-s
 | `HOST` | Listen address | `0.0.0.0` |
 | `PORT` | Listen port | `3000` |
 | `UPSTREAM_TIMEOUT_MS` | Total request deadline | `30000` |
-| `MAX_RESPONSE_BYTES` | Maximum decompressed upstream response | `134217728` (128 MiB) |
+| `MAX_RESPONSE_BYTES` | Maximum decompressed upstream response for `/maxReport` | `134217728` (128 MiB) |
+| `MAX_USER_LEVEL_BYTES` | Maximum decompressed user-level report file | `33554432` (32 MiB) |
 
 This is a breaking change from version 2. Configuration: remove `APPLOVIN_MANAGEMENT_KEY`, remove every endpoint grant except `GET /maxReport`, and remove `rate_limits.mediation` and `store_id`.
 
@@ -114,12 +142,12 @@ Proxy-originated errors are JSON, with `X-Proxy-Error: 1`:
 | --- | --- |
 | `400` | Malformed or unsupported query, repeated parameter, missing `package_name`/`platform` columns or duplicate `Api-Key` header |
 | `401` | Key missing, unknown, revoked or expired; the message distinguishes these |
-| `403` | App pair, method or path outside scope |
+| `403` | App pair, method or path outside scope, or a user-level platform/application that does not match the configuration |
 | `404` | Wrong base prefix or unknown reserved operational route |
-| `429` | Local per-key quota exceeded |
-| `502` | Upstream unavailable/timed out, unreadable/unverifiable response, row without app identity, protected credential echo or response buffer limit exceeded |
+| `429` | Local per-key quota exceeded, or another user-level export is running |
+| `502` | Upstream unavailable/timed out, unreadable/unverifiable response, row without app identity, user-level link or file that fails its checks, protected credential echo or response buffer limit exceeded |
 
-Native AppLovin error statuses and bodies pass through unchanged, preserving the distinction between upstream `400`, `403` and `429`. They do not receive the proxy-error marker. Network failures use `502`, not `503`. There are no automatic retries.
+For `/maxReport`, native AppLovin error statuses and bodies pass through unchanged, preserving the distinction between upstream `400`, `403` and `429`. They do not receive the proxy-error marker. Network failures use `502`, not `503`. There are no automatic retries.
 
 Responses are buffered before scope and credential checks. A truncated response is never returned as a complete successful report. Client disconnections cancel upstream requests. Redirects are not followed; `Location`, `Set-Cookie` and upstream authentication headers are not exposed. The Report Key is checked against response bodies and forwarded header values. Responses use `Cache-Control: no-store`.
 
@@ -143,7 +171,7 @@ Put the service behind HTTPS. Keep the Report Key in your secret manager and the
 npm test
 ```
 
-The offline suite covers the single allowed route, both authentication methods, exact app-pair isolation, portfolio injection, query validation, native JSON/CSV filtering, rows without app identity, revocation, quotas, error distinction, credential echoes and actual HTTP transport failures. It makes no account changes or external API calls. An optional Node.js 22/24 CI template is in `docs/github-actions-test.yml`.
+The offline suite covers the allowed routes, user-level link and file checks, both authentication methods, exact app-pair isolation, portfolio injection, query validation, native JSON/CSV filtering, rows without app identity, revocation, quotas, error distinction, credential echoes and actual HTTP transport failures. It makes no account changes or external API calls. An optional Node.js 22/24 CI template is in `docs/github-actions-test.yml`.
 
 To run the opt-in live read checks, inject the Report Key securely (leave `APPLOVIN_MANAGEMENT_KEY` unset) and choose two packages with data under that account on the same platform:
 
