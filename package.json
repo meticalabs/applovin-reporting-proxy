@@ -1,0 +1,10 @@
+{
+  "name": "applovin-reporting-proxy",
+  "version": "3.0.0",
+  "private": true,
+  "description": "A scoped, reporting-only AppLovin MAX revenue report proxy for Metica SmartFloor",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=22" },
+  "scripts": { "start": "node server.js", "test": "node --test", "test:live": "node scripts/live-smoke.js" }
+}

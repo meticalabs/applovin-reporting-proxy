@@ -1,0 +1,166 @@
+# AppLovin MAX Reporting Proxy
+
+Metica SmartFloor needs to read MAX revenue reports for selected apps. This proxy lets a partner provide that access while keeping the AppLovin Report Key on their own server.
+
+You run the service and give Metica an independent proxy key. Each key grants access to specific **platform/package-name pairs**. You can change or revoke that access without rotating your AppLovin key. Metica calls the native MAX revenue report path with your base URL.
+
+The proxy is **reporting-only**. It serves one operation, `GET /maxReport`, and uses only the AppLovin **Report Key**. It has no mediation, ad-unit, floor-update or user-level report routes, and it never holds the Management Key.
+
+The implementation uses Node.js 22 or newer, with no external dependencies, database or UI.
+
+## API contract
+
+| Method | Native path | Purpose |
+| --- | --- | --- |
+| GET | `/maxReport` | Revenue, eCPM, impressions and fill rate for the key's apps |
+
+Requests go to `https://r.applovin.com/maxReport`, authenticated with your **Report Key** in `api_key`. Any other method or path returns `403` for a valid key and is never forwarded.
+
+Every request must include `package_name` and `platform` in `columns`, so each returned row can be checked against the key's app pairs. Requests without both columns return `400`. Aggregates without these two columns are not available through the proxy.
+
+Supported query parameters are the documented report parameters: `columns`, `start`, `end`, `format`, `limit`, `offset`, `not_zero`, `filter_<column>` and `sort_<column>`, plus `having`. Each parameter is given once, as a plain `name=value` pair with a lowercase name and a URL-encoded value. Values with a fixed format are checked: dates as `YYYY-MM-DD`, `format` as `json` or `csv`, `limit`/`offset` as integers, `not_zero` as `0` or `1`, and `sort_<column>` as `ASC` or `DESC`. Other parameters, repeated parameters and malformed queries return `400`. The proxy builds the AppLovin request from the checked values, in the order given. AppLovin still validates its own reporting windows and column combinations.
+
+Native statuses, fields and response envelopes are retained. Rows outside scope are removed from JSON `results` and CSV bodies; an existing JSON `count` is updated to the remaining row count. Kept rows retain their original bytes, numeric precision and field names. If no rows are removed, the response body is byte-identical to the upstream body. CSV headings and content type are preserved. A successful response whose rows cannot all be attributed to an app is refused with `502`.
+
+## Configure and run
+
+Get the Report Key from your AppLovin account's Keys page and supply it through your deployment's secret environment. Do not set `APPLOVIN_MANAGEMENT_KEY`; the proxy refuses to start if it is present. Generate a separate random proxy key for each consumer, for example with `openssl rand -hex 32`. Never use a Metica SDK key, an app ID or any other value shipped inside a game as the proxy key.
+
+```sh
+cp access-keys.example.json access-keys.json
+# Edit the private file: replace the example key and app pairs.
+# Inject APPLOVIN_REPORT_KEY from your secret manager.
+node server.js
+```
+
+No `npm install` is necessary. The private configuration looks like this:
+
+```json
+{
+  "replace-with-a-random-proxy-key": {
+    "apps": [
+      { "platform": "android", "package_name": "com.example.game" },
+      { "platform": "android", "package_name": "com.example.othergame" }
+    ],
+    "endpoints": ["GET /maxReport"],
+    "rate_limits": {
+      "reporting": { "requests": 600, "window_seconds": 3600 }
+    },
+    "revoked": false
+  }
+}
+```
+
+Platforms are `android`, `ios` or `fireos`. Package names are literal and case-sensitive. Android permission does not grant iOS permission for the same bundle/package name. `endpoints` must be `["GET /maxReport"]`; any other entry is rejected. Proxy keys must be at least 32 characters, and unknown fields are rejected. Optionally set `expires_at` to an ISO 8601 timestamp with a timezone.
+
+| Environment variable | Purpose | Default |
+| --- | --- | --- |
+| `APPLOVIN_REPORT_KEY` | Real AppLovin Report Key | Required |
+| `ACCESS_KEYS_FILE` | Private access configuration | `./access-keys.json` |
+| `BASE_PATH` | Constant mount prefix, e.g. `/max-proxy/v1`; no trailing slash | Empty |
+| `HOST` | Listen address | `0.0.0.0` |
+| `PORT` | Listen port | `3000` |
+| `UPSTREAM_TIMEOUT_MS` | Total request deadline | `30000` |
+| `MAX_RESPONSE_BYTES` | Maximum decompressed upstream response | `134217728` (128 MiB) |
+
+This is a breaking change from version 2. Configuration: remove `APPLOVIN_MANAGEMENT_KEY`, remove every endpoint grant except `GET /maxReport`, and remove `rate_limits.mediation` and `store_id`.
+
+Callers must change too. Every report request must list both `package_name` and `platform` in `columns`, even when the key covers a single app; a version 2 query such as `columns=day,package_name,impressions` now returns `400`. The parameter rules under API contract also apply. Before switching a consumer to this version, confirm the exact query it sends.
+
+## Authentication and scope
+
+Send the proxy key in the `Api-Key` header or the native `api_key` query parameter. If both are supplied, the header takes precedence. The caller's key is never forwarded; your Report Key is added to the upstream request.
+
+Supplied `filter_platform` and `filter_package_name` values must be within scope. Missing filters are injected with **all** applicable values, so an unfiltered portfolio request can return every authorized app. Every returned JSON or CSV row must carry `package_name` and `platform`, and only rows for the key's exact app pairs are returned.
+
+AppLovin applies `limit` and `offset` before the proxy removes rows. If the selected platforms and packages include a combination the key does not allow (a key for Android app A and iOS app B also selects iOS A and Android B), a page can come back shorter than `limit`, or empty, while more rows remain. A short page is not proof that the report has ended. For a complete paginated export, request one exact app pair at a time with `filter_platform` and `filter_package_name`; no other combination is then selected.
+
+## Calling the proxy
+
+Set `BASE` to your deployment URL, including its prefix if any, and set `PROXY_KEY` securely. Use dates for which AppLovin has completed data.
+
+```sh
+# Native query authentication; no app filter required.
+curl --get "$BASE/maxReport" \
+  --data-urlencode "api_key=$PROXY_KEY" \
+  --data-urlencode 'start=2026-12-01' \
+  --data-urlencode 'end=2026-12-02' \
+  --data-urlencode 'columns=day,package_name,platform,impressions,estimated_revenue' \
+  --data-urlencode 'format=json'
+
+# Header authentication returns the same scoped report. Use format=csv for CSV.
+curl --get "$BASE/maxReport" -H "Api-Key: $PROXY_KEY" \
+  --data-urlencode 'start=2026-12-01' \
+  --data-urlencode 'end=2026-12-02' \
+  --data-urlencode 'columns=day,package_name,platform,impressions,estimated_revenue' \
+  --data-urlencode 'format=json'
+
+curl "$BASE/_proxy/health"
+```
+
+The only operational route is unauthenticated `GET {base}/_proxy/health`, returning `200` and `{"status":"ok"}`. Other `/_proxy/` routes are reserved.
+
+## Revocation, quotas and errors
+
+Configuration is loaded at startup. After atomically replacing the private JSON file, send `SIGHUP` to the `node` process to reload it, or restart the service. An `npm start` wrapper exits on `SIGHUP` without forwarding it, so the previous configuration stays active. A valid reload takes effect for new requests immediately; requests already authorized may finish. Invalid replacements are rejected and the previous configuration remains active. Set `revoked: true`, remove a key, or give it an expiry to end access. Keep a revoked entry if you want the explicit “revoked” response instead of “unknown”.
+
+Quotas are per consumer. The example/default quotas are **local policy choices**, not a claim about AppLovin's reporting allowance. Local throttles include `Retry-After` and `X-RateLimit-Remaining`. Quota history survives configuration reloads.
+
+Limiters are in memory. Run one instance per AppLovin account, or enforce shared quotas at your gateway before scaling horizontally. A process restart resets local counters; other tools using the same AppLovin Report Key also consume the upstream allowance.
+
+Proxy-originated errors are JSON, with `X-Proxy-Error: 1`:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Malformed or unsupported query, repeated parameter, missing `package_name`/`platform` columns or duplicate `Api-Key` header |
+| `401` | Key missing, unknown, revoked or expired; the message distinguishes these |
+| `403` | App pair, method or path outside scope |
+| `404` | Wrong base prefix or unknown reserved operational route |
+| `429` | Local per-key quota exceeded |
+| `502` | Upstream unavailable/timed out, unreadable/unverifiable response, row without app identity, protected credential echo or response buffer limit exceeded |
+
+Native AppLovin error statuses and bodies pass through unchanged, preserving the distinction between upstream `400`, `403` and `429`. They do not receive the proxy-error marker. Network failures use `502`, not `503`. There are no automatic retries.
+
+Responses are buffered before scope and credential checks. A truncated response is never returned as a complete successful report. Client disconnections cancel upstream requests. Redirects are not followed; `Location`, `Set-Cookie` and upstream authentication headers are not exposed. The Report Key is checked against response bodies and forwarded header values. Responses use `Cache-Control: no-store`.
+
+## Deploy
+
+```sh
+docker build -t applovin-reporting-proxy .
+docker run --rm -p 127.0.0.1:3000:3000 \
+  -e APPLOVIN_REPORT_KEY \
+  -v "$PWD/access-keys.json:/app/access-keys.json:ro" \
+  applovin-reporting-proxy
+```
+
+The container runs as the non-root `node` user. Ensure it can read the mounted configuration. The image contains only runtime source and package metadata; private configs and `.env` files are excluded.
+
+Put the service behind HTTPS. Keep the Report Key in your secret manager and the access file private. Disable query-string and credential-header logging at ingress: reporting clients may authenticate in the query. The application logs only fixed startup/reload messages, without URLs, request bodies, upstream errors or credentials. Choose response limits and request concurrency appropriate to the report sizes and available memory; use native pagination for large reports, one exact app pair per paginated export (see Authentication and scope).
+
+## Verification and handover
+
+```sh
+npm test
+```
+
+The offline suite covers the single allowed route, both authentication methods, exact app-pair isolation, portfolio injection, query validation, native JSON/CSV filtering, rows without app identity, revocation, quotas, error distinction, credential echoes and actual HTTP transport failures. It makes no account changes or external API calls. An optional Node.js 22/24 CI template is in `docs/github-actions-test.yml`.
+
+To run the opt-in live read checks, inject the Report Key securely (leave `APPLOVIN_MANAGEMENT_KEY` unset) and choose two packages with data under that account on the same platform:
+
+```sh
+TEST_PACKAGE_NAME=com.example.game \
+TEST_DENIED_PACKAGE_NAME=com.example.othergame \
+TEST_PLATFORM=android \
+TEST_DATE=2026-12-09 \
+npm run test:live
+```
+
+`TEST_DATE` defaults to yesterday UTC; choose a completed day if needed. The script starts a temporary proxy with a private temporary configuration, compares JSON/CSV reports with direct AppLovin responses, and checks both auth methods, multi-app reporting and denials. It logs check results only and cleans up the process and temporary file. Reports can change between reads, so investigate any live parity failure before treating it as a proxy defect.
+
+Give Metica your base URL, the independently generated proxy key through a secure channel, the exact app pairs in scope and your per-key quota. Confirm the two auth methods return identical results, portfolio queries include all scoped apps, out-of-scope requests are denied, invalid keys return `401`, no account credential is exposed, and health returns `200`.
+
+AppLovin reference: [Revenue Reporting API](https://support.applovin.com/en/max/reporting-apis/revenue-reporting-api).
+
+## License
+
+MIT. This is an independent project, not an official AppLovin product.

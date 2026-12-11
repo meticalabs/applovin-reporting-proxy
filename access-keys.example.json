@@ -1,0 +1,13 @@
+{
+  "replace-with-a-random-proxy-key": {
+    "apps": [
+      { "platform": "android", "package_name": "com.example.game" },
+      { "platform": "android", "package_name": "com.example.othergame" }
+    ],
+    "endpoints": ["GET /maxReport"],
+    "rate_limits": {
+      "reporting": { "requests": 600, "window_seconds": 3600 }
+    },
+    "revoked": false
+  }
+}
