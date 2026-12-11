@@ -213,8 +213,8 @@ test('changed upstream owner is never disclosed', async t => {
 });
 
 test('catalogue failures preserve original upstream status in a proxy 502', async t => {
-  const f = await fixture(t, { handler: () => json({ message: 'throttled' }, 429) });
-  const r = await f.get('/mediation/v1/ad_unit/a'); assert.equal(r.status, 502); assert.equal((await r.json()).upstreamStatus, 429);
+  const f = await fixture(t, { handler: () => json({ message: 'unavailable' }, 503) });
+  const r = await f.get('/mediation/v1/ad_unit/a'); assert.equal(r.status, 502); assert.equal((await r.json()).upstreamStatus, 503);
 });
 
 test('user-level API validates native application/platform and preserves signed URL schema', async t => {

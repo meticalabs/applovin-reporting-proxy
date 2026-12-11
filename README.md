@@ -146,10 +146,10 @@ Proxy-originated errors are JSON, with `X-Proxy-Error: 1`:
 | `403` | App pair, ad unit or method/path outside scope |
 | `404` | Wrong base prefix or unknown reserved operational route |
 | `408` / `413` | Incomplete/timed-out request upload / configured body limit exceeded |
-| `429` | Local per-key or account mediation quota exceeded |
+| `429` | Local per-key or account mediation quota exceeded, or AppLovin throttled an internal ownership lookup |
 | `502` | Upstream unavailable/timed out, unreadable/unverifiable response, protected credential echo or response buffer limit exceeded |
 
-Native AppLovin error statuses and bodies pass through unchanged, preserving the distinction between upstream `400`, `403` and `429`. They do not receive the proxy-error marker. If an internal ownership lookup fails, the proxy's `502` JSON includes `upstreamStatus`. Network failures use `502`, not `503`. There are no automatic retries, including for writes.
+Native AppLovin error statuses and bodies pass through unchanged, preserving the distinction between upstream `400`, `403` and `429`. They do not receive the proxy-error marker. If AppLovin answers an internal ownership lookup with an error, the proxy's JSON error includes `upstreamStatus`. An AppLovin `429` stays `429` with AppLovin's `Retry-After`; any other error status becomes `502`. Network failures use `502`, not `503`. There are no automatic retries, including for writes.
 
 Responses are buffered before scope and credential checks. A truncated response is never returned as a complete successful report. Client disconnections cancel upstream requests. Redirects are not followed; `Location`, `Set-Cookie` and upstream authentication headers are not exposed. Both AppLovin keys are checked against response bodies and forwarded header values. Responses use `Cache-Control: no-store`.
 
