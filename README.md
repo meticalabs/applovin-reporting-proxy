@@ -13,7 +13,7 @@ The implementation uses Node.js 22 or newer, with no external dependencies, data
 | Method | Native path | Purpose |
 | --- | --- | --- |
 | GET | `/maxReport` | Revenue, eCPM, impressions and fill rate for the key's apps |
-| GET | `/max/userAdRevenueReport` | Per-user ad revenue for one configured app (off by default; see User-level report) |
+| GET | `/max/userAdRevenueReport` | Per-user ad revenue for one configured app (requires a scoped key grant; see User-level report) |
 
 Report requests go to `https://r.applovin.com/maxReport`, authenticated with your **Report Key** in `api_key`. Any other method or path returns `403` for a valid key and is never forwarded.
 
@@ -25,15 +25,48 @@ Native statuses, fields and response envelopes are retained. Rows outside scope 
 
 ## User-level report
 
-`GET /max/userAdRevenueReport` is off unless a key has both the `GET /max/userAdRevenueReport` grant and a `user_level_report` section:
+`GET /max/userAdRevenueReport` is part of every deployment; there is no separate switch or environment variable. Each key still needs its own permission: a key can call it only if its `endpoints` include `GET /max/userAdRevenueReport` and it has a `user_level_report` section. Existing keys are not changed, so a key with only `GET /maxReport` gets `403` for this route, without a call to AppLovin.
+
+To give an existing key access, add the grant and the section to its entry, then reload the configuration (see Revocation, quotas and errors). This synthetic example keeps the revenue report and adds the user-level report for one of the key's apps:
 
 ```json
-"user_level_report": {
-  "app": { "platform": "android", "package_name": "com.example.game" },
-  "ad_unit_ids": ["0123456789abcdef"],
-  "columns": ["Ad Unit ID", "Impressions", "Revenue"]
+{
+  "replace-with-a-random-proxy-key": {
+    "apps": [
+      { "platform": "android", "package_name": "com.example.game" },
+      { "platform": "android", "package_name": "com.example.othergame" }
+    ],
+    "endpoints": ["GET /maxReport", "GET /max/userAdRevenueReport"],
+    "user_level_report": {
+      "app": { "platform": "android", "package_name": "com.example.game" },
+      "ad_unit_ids": ["0123456789abcdef"],
+      "columns": ["Ad Unit ID", "Impressions", "Revenue"]
+    },
+    "rate_limits": {
+      "reporting": { "requests": 600, "window_seconds": 3600 }
+    },
+    "revoked": false
+  }
 }
 ```
+
+A separate key can also be limited to the user-level report alone:
+
+```json
+{
+  "replace-with-a-random-proxy-key": {
+    "apps": [{ "platform": "android", "package_name": "com.example.game" }],
+    "endpoints": ["GET /max/userAdRevenueReport"],
+    "user_level_report": {
+      "app": { "platform": "android", "package_name": "com.example.game" },
+      "ad_unit_ids": ["0123456789abcdef"],
+      "columns": ["Ad Unit ID", "Impressions", "Revenue"]
+    }
+  }
+}
+```
+
+Replace the key, package names and ad unit IDs with your own. The grant and the section must be added together; either one alone is rejected at startup and at reload. To end a key's user-level access, remove both from its entry and reload; for a key that has only the user-level grant, revoke or delete the key instead, because an empty `endpoints` list is rejected.
 
 - `app` must be one of the key's own app pairs. Only this app is requested.
 - `ad_unit_ids` lists the approved MAX ad unit IDs of that app (letters and digits, compared exactly). A report that contains any other ad unit is refused as a whole, so add a new ad unit here, and reload the configuration, before it serves traffic.
@@ -78,7 +111,7 @@ No `npm install` is necessary. The private configuration looks like this:
 }
 ```
 
-Platforms are `android`, `ios` or `fireos`. Package names are literal and case-sensitive. Android permission does not grant iOS permission for the same bundle/package name. `endpoints` may contain `GET /maxReport` and `GET /max/userAdRevenueReport` (the latter only with `user_level_report`, see above); any other entry is rejected. Proxy keys must be at least 32 characters, and unknown fields are rejected. Optionally set `expires_at` to an ISO 8601 timestamp with a timezone.
+Platforms are `android`, `ios` or `fireos`. Package names are literal and case-sensitive. Android permission does not grant iOS permission for the same bundle/package name. `endpoints` may contain `GET /maxReport` and `GET /max/userAdRevenueReport` (the latter only together with a `user_level_report` section, see User-level report); any other entry is rejected. Proxy keys must be at least 32 characters, and unknown fields are rejected. Optionally set `expires_at` to an ISO 8601 timestamp with a timezone.
 
 | Environment variable | Purpose | Default |
 | --- | --- | --- |
