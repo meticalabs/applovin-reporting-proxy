@@ -182,7 +182,7 @@ test('all mediation single routes resolve ownership before reads or full byte-fo
   let current = { id: 'a', ...android, ad_network_settings: [{ FUTURE_NETWORK: { disabled: false, bid_floors: { cpm: 1 }, future_field: ['untouched'] } }] };
   const body = ' { "ad_network_settings" : [{"FUTURE_NETWORK":{"disabled":false,"bid_floors":{"cpm":4.25},"future_field":["untouched"]}}], "unknown":true }\n';
   const f = await fixture(t, { handler: (url, opts) => {
-    if (url.pathname.endsWith('/ad_units')) return json([{ id: 'a', ...android }, { id: 'b', ...ios }]);
+    if (url.pathname.endsWith('/ad_units')) return json([{ id: 'a', ...android }, { id: 'b', ...ios }].slice(Number(url.searchParams.get('offset'))));
     assert.equal(url.searchParams.has('api_key'), false); assert.equal(opts.headers['Api-Key'], 'real-management-secret');
     if (opts.method === 'POST') { assert.equal(opts.body.toString(), body); assert.equal(opts.headers['content-type'], 'application/json'); current = { ...current, ...JSON.parse(opts.body) }; }
     return json(current);
@@ -198,17 +198,17 @@ test('all mediation single routes resolve ownership before reads or full byte-fo
   assert.equal((await f.get('/mediation/v1/ad_unit_experiment/b')).status, 403);
   assert.equal((await f.get('/mediation/v1/ad_unit/unknown')).status, 403);
   assert.equal(f.calls.length, count);
-  assert.equal(f.calls.filter(c => c.url.pathname.endsWith('/ad_units')).length, 1);
+  assert.equal(f.calls.filter(c => c.url.pathname.endsWith('/ad_units')).length, 2);
 });
 
 test('cold out-of-scope ad unit triggers only a catalogue read, never the target operation', async t => {
-  const f = await fixture(t, { handler: () => json([{ id: 'b', ...ios }]) });
+  const f = await fixture(t, { handler: url => json([{ id: 'b', ...ios }].slice(Number(url.searchParams.get('offset')))) });
   assert.equal((await f.get('/mediation/v1/ad_unit/b', { method: 'POST', body: '{}' })).status, 403);
-  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].url.pathname, '/mediation/v1/ad_units'); assert.equal(f.calls[0].method, 'GET');
+  assert.equal(f.calls.length, 2); assert.equal(f.calls[0].url.pathname, '/mediation/v1/ad_units'); assert.equal(f.calls[0].method, 'GET');
 });
 
 test('changed upstream owner is never disclosed', async t => {
-  const f = await fixture(t, { handler: url => json(url.pathname.endsWith('/ad_units') ? [{ id: 'a', ...android }] : { id: 'a', ...ios }) });
+  const f = await fixture(t, { handler: url => json(url.pathname.endsWith('/ad_units') ? [{ id: 'a', ...android }].slice(Number(url.searchParams.get('offset'))) : { id: 'a', ...ios }) });
   assert.equal((await f.get('/mediation/v1/ad_unit/a')).status, 502);
 });
 
@@ -247,7 +247,7 @@ test('native user-level JSON without Content-Type passes through unchanged', asy
 });
 
 test('single-unit JSON without Content-Type still checks returned ownership', async t => {
-  const f = await fixture(t, { handler: url => url.pathname.endsWith('/ad_units') ? json([{ id: 'a', ...android }]) : new Response(Buffer.from(JSON.stringify({ id: 'a', ...ios }))) });
+  const f = await fixture(t, { handler: url => url.pathname.endsWith('/ad_units') ? json([{ id: 'a', ...android }].slice(Number(url.searchParams.get('offset')))) : new Response(Buffer.from(JSON.stringify({ id: 'a', ...ios }))) });
   assert.equal((await f.get('/mediation/v1/ad_unit/a')).status, 502);
 });
 
@@ -355,21 +355,21 @@ test('URL-escaped credentials cannot hide alongside a literal percent sign', asy
 });
 
 test('oversized POST is rejected before the update is forwarded', async t => {
-  const f = await fixture(t, { maxRequestBytes: 4, handler: () => json([{ id: 'a', ...android }]) });
+  const f = await fixture(t, { maxRequestBytes: 4, handler: url => json([{ id: 'a', ...android }].slice(Number(url.searchParams.get('offset')))) });
   const r = await f.get('/mediation/v1/ad_unit/a', { method: 'POST', body: '{"large":true}' });
   assert.equal(r.status, 413);
-  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].method, 'GET');
+  assert.equal(f.calls.length, 2); assert.equal(f.calls[0].method, 'GET');
 });
 
 test('incomplete POST times out without forwarding any update', { timeout: 3000 }, async t => {
-  const f = await fixture(t, { timeoutMs: 60, handler: () => json([{ id: 'a', ...android }]) });
+  const f = await fixture(t, { timeoutMs: 60, handler: url => json([{ id: 'a', ...android }].slice(Number(url.searchParams.get('offset')))) });
   const status = await new Promise((resolve, reject) => {
     const request = http.request(f.base + '/mediation/v1/ad_unit/a', { method: 'POST', headers: { 'Api-Key': 'client', 'Content-Length': '1000' } }, response => {
       response.resume(); response.on('end', () => { request.destroy(); resolve(response.statusCode); });
     });
     request.on('error', reject); request.write('{');
   });
-  assert.equal(status, 408); assert.equal(f.calls.length, 1);
+  assert.equal(status, 408); assert.equal(f.calls.length, 2);
 });
 
 test('internal ownership lookup consumes quota before the target request', async t => {
@@ -379,11 +379,12 @@ test('internal ownership lookup consumes quota before the target request', async
 });
 
 test('owner catalogue pagination continues before resolving the requested unit', async t => {
-  const units = Array.from({ length: 1000 }, (_, i) => ({ id: `unit${i}`, ...stranger }));
+  const units = [...Array.from({ length: 1000 }, (_, i) => ({ id: `unit${i}`, ...stranger })), { id: 'target', ...android }];
   const f = await fixture(t, { handler: url => {
-    if (url.pathname.endsWith('/ad_units')) return json(url.searchParams.get('offset') === '0' ? units : [{ id: 'target', ...android }]);
+    const offset = Number(url.searchParams.get('offset'));
+    if (url.pathname.endsWith('/ad_units')) return json(units.slice(offset, offset + 1000));
     return json({ id: 'target', ...android });
   } });
   assert.equal((await f.get('/mediation/v1/ad_unit/target')).status, 200);
-  assert.equal(f.calls.length, 3); assert.equal(f.calls[1].url.searchParams.get('offset'), '1000');
+  assert.equal(f.calls.length, 4); assert.equal(f.calls[1].url.searchParams.get('offset'), '1000');
 });
