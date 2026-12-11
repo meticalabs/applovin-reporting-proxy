@@ -15,7 +15,7 @@ const entry = (apps = [android], more = {}) => ({ apps, endpoints, ...more });
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', ...headers } });
 const report = rows => json({ code: 200, count: rows.length, results: rows });
 
-async function fixture(t, { accessKeys = { client: entry() }, handler = () => report([android]), ...options } = {}) {
+async function fixture(t, { accessKeys = { 'client-proxy-key-0123456789abcdef': entry() }, handler = () => report([android]), ...options } = {}) {
   const calls = [];
   const server = createProxy({ reportKey: 'real-report-secret', managementKey: 'real-management-secret', accessKeys,
     fetchImpl: async (url, opts) => { calls.push({ url, ...opts }); return handler(url, opts, calls); }, ...options });
@@ -23,24 +23,24 @@ async function fixture(t, { accessKeys = { client: entry() }, handler = () => re
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const get = (path = '/maxReport', init = {}) => fetch(base + path, { ...init, headers: { 'Api-Key': 'client', ...init.headers } });
+  const get = (path = '/maxReport', init = {}) => fetch(base + path, { ...init, headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef', ...init.headers } });
   return { server, base, get, calls };
 }
 
 for (const [label, config] of [
-  ['legacy arrays', { key: ['com.example.a'] }], ['empty apps', { key: entry([]) }],
-  ['unknown platform', { key: entry([{ ...android, platform: 'windows' }]) }],
-  ['wildcard package', { key: entry([{ ...android, package_name: '*' }]) }],
-  ['missing endpoint permissions', { key: { apps: [android] } }],
-  ['create-ad-unit write', { key: entry([android], { endpoints: ['POST /mediation/v1/ad_unit'] }) }],
-  ['experiment write', { key: entry([android], { endpoints: ['POST /mediation/v1/ad_unit_experiment/{id}'] }) }],
-  ['invalid expiry', { key: entry([android], { expires_at: 'tomorrow' }) }],
-  ['zero quota', { key: entry([android], { rate_limits: { reporting: { requests: 0, window_seconds: 60 } } }) }],
+  ['legacy arrays', { 'key-proxy-key-0123456789abcdef01': ['com.example.a'] }], ['empty apps', { 'key-proxy-key-0123456789abcdef01': entry([]) }],
+  ['unknown platform', { 'key-proxy-key-0123456789abcdef01': entry([{ ...android, platform: 'windows' }]) }],
+  ['wildcard package', { 'key-proxy-key-0123456789abcdef01': entry([{ ...android, package_name: '*' }]) }],
+  ['missing endpoint permissions', { 'key-proxy-key-0123456789abcdef01': { apps: [android] } }],
+  ['create-ad-unit write', { 'key-proxy-key-0123456789abcdef01': entry([android], { endpoints: ['POST /mediation/v1/ad_unit'] }) }],
+  ['experiment write', { 'key-proxy-key-0123456789abcdef01': entry([android], { endpoints: ['POST /mediation/v1/ad_unit_experiment/{id}'] }) }],
+  ['invalid expiry', { 'key-proxy-key-0123456789abcdef01': entry([android], { expires_at: 'tomorrow' }) }],
+  ['zero quota', { 'key-proxy-key-0123456789abcdef01': entry([android], { rate_limits: { reporting: { requests: 0, window_seconds: 60 } } }) }],
 ]) test(`configuration rejects ${label}`, () => assert.throws(() => validateAccessKeys(config)));
 
 test('requires separate server credentials and independent proxy keys', () => {
-  for (const options of [{ reportKey: '' }, { managementKey: '' }, { reportKey: 'client' }, { reportKey: ' report ' }, { managementKey: 'management\n' }]) {
-    assert.throws(() => createProxy({ accessKeys: { client: entry() }, reportKey: 'report', managementKey: 'management', ...options }));
+  for (const options of [{ reportKey: '' }, { managementKey: '' }, { reportKey: 'client-proxy-key-0123456789abcdef' }, { reportKey: ' report ' }, { managementKey: 'management\n' }]) {
+    assert.throws(() => createProxy({ accessKeys: { 'client-proxy-key-0123456789abcdef': entry() }, reportKey: 'report', managementKey: 'management', ...options }));
   }
 });
 
@@ -55,7 +55,7 @@ test('health is unauthenticated, mounted under the constant base prefix', async 
 
 test('query and header authentication produce the same report; header wins', async t => {
   const f = await fixture(t);
-  const a = await fetch(f.base + '/maxReport?api_key=client');
+  const a = await fetch(f.base + '/maxReport?api_key=client-proxy-key-0123456789abcdef');
   const b = await f.get('/maxReport?api_key=unknown');
   assert.equal(a.status, 200); assert.equal(await a.text(), await b.text());
   assert.equal(f.calls.length, 2);
@@ -66,9 +66,9 @@ test('query and header authentication produce the same report; header wins', asy
   }
 });
 
-for (const [label, key, extra] of [['missing', null, {}], ['unknown', 'no', {}], ['revoked', 'client', { revoked: true }], ['expired', 'client', { expires_at: '2000-01-01T00:00:00Z' }]]) {
+for (const [label, key, extra] of [['missing', null, {}], ['unknown', 'no', {}], ['revoked', 'client-proxy-key-0123456789abcdef', { revoked: true }], ['expired', 'client-proxy-key-0123456789abcdef', { expires_at: '2000-01-01T00:00:00Z' }]]) {
   test(`401 distinguishes ${label} keys`, async t => {
-    const f = await fixture(t, { accessKeys: { client: entry([android], extra) } });
+    const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android], extra) } });
     const r = await fetch(f.base + '/maxReport', { headers: key ? { 'Api-Key': key } : {} });
     assert.equal(r.status, 401); assert.equal(r.headers.get('x-proxy-error'), '1');
     assert.match((await r.json()).error, new RegExp(label)); assert.equal(f.calls.length, 0);
@@ -77,7 +77,7 @@ for (const [label, key, extra] of [['missing', null, {}], ['unknown', 'no', {}],
 
 test('mediation requires header auth and strips the caller query key', async t => {
   const f = await fixture(t, { handler: () => json([android]) });
-  assert.equal((await fetch(f.base + '/mediation/v1/ad_units?api_key=client')).status, 401);
+  assert.equal((await fetch(f.base + '/mediation/v1/ad_units?api_key=client-proxy-key-0123456789abcdef')).status, 401);
   assert.equal((await f.get('/mediation/v1/ad_units?api_key=unknown&fields=bid_floors')).status, 200);
   assert.equal(f.calls.length, 1);
   assert.equal(f.calls[0].url.origin, 'https://o.applovin.com');
@@ -86,7 +86,7 @@ test('mediation requires header auth and strips the caller query key', async t =
 });
 
 test('portfolio request injects all app values, preserves columns and raw query encoding', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android, second, ios, { ...second, platform: 'ios' }]) }, handler: () => report([android, second, ios]) });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android, second, ios, { ...second, platform: 'ios' }]) }, handler: () => report([android, second, ios]) });
   const r = await f.get('/maxReport?columns=day,package_name,impressions&start=2000-01-01&end=2100-01-01&sort_day=ASC&having=x%20%3E%201&unknown=a+b&unknown=a%2Bb&format=json&limit=5&offset=1&not_zero=1');
   assert.equal(r.status, 200); assert.equal((await r.json()).results.length, 3);
   const sent = f.calls[0].url;
@@ -104,13 +104,13 @@ for (const query of ['filter_package_name=com.other.app', 'filter_platform=ios',
 }
 
 test('explicit cross-pair combinations are denied before forwarding', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android, { ...second, platform: 'ios' }]) } });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android, { ...second, platform: 'ios' }]) } });
   assert.equal((await f.get('/maxReport?filter_platform=ios&filter_package_name=com.example.a')).status, 403);
   assert.equal(f.calls.length, 0);
 });
 
 test('one explicit selector narrows injected values to compatible app pairs', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android, { ...second, platform: 'ios' }]) } });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android, { ...second, platform: 'ios' }]) } });
   assert.equal((await f.get('/maxReport?filter_package_name=com.example.a')).status, 200);
   assert.equal(f.calls[0].url.searchParams.get('filter_platform'), 'android');
 });
@@ -131,14 +131,14 @@ test('native JSON bytes are unchanged when no rows need filtering', async t => {
 });
 
 test('mixed-platform portfolio rows are isolated by exact pairs', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android, { ...second, platform: 'ios' }]) },
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android, { ...second, platform: 'ios' }]) },
     handler: () => report([android, ios, second, { ...second, platform: 'ios' }]) });
   const r = await f.get('/maxReport?columns=package_name,platform,impressions');
   assert.deepEqual((await r.json()).results, [android, { ...second, platform: 'ios' }]);
 });
 
 test('ambiguous mixed-platform aggregation fails closed, without changing requested columns', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android, { ...second, platform: 'ios' }]) }, handler: () => report([{ package_name: android.package_name, impressions: 123 }]) });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android, { ...second, platform: 'ios' }]) }, handler: () => report([{ package_name: android.package_name, impressions: 123 }]) });
   const r = await f.get('/maxReport?columns=package_name,impressions');
   assert.equal(r.status, 502); assert.match((await r.json()).error, /mixed-platform aggregate/);
   assert.equal(f.calls[0].url.searchParams.get('columns'), 'package_name,impressions');
@@ -160,7 +160,7 @@ for (const [label, body, type] of [['bad JSON', '{oops', 'application/json'], ['
 }
 
 test('future read endpoints require only a permission entry and retain native paths', async t => {
-  const f = await fixture(t, { basePath: '/prefix', accessKeys: { client: entry([android], { endpoints: ['GET /newReportingApi', 'GET /mediation/v2/future'] }) }, handler: () => json([android, stranger]) });
+  const f = await fixture(t, { basePath: '/prefix', accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android], { endpoints: ['GET /newReportingApi', 'GET /mediation/v2/future'] }) }, handler: () => json([android, stranger]) });
   assert.equal((await f.get('/prefix/newReportingApi?new_field=1')).status, 200);
   assert.equal((await f.get('/prefix/mediation/v2/future?new_field=1')).status, 200);
   assert.equal(f.calls[0].url.pathname, '/newReportingApi'); assert.equal(f.calls[1].url.origin, 'https://o.applovin.com');
@@ -231,7 +231,7 @@ test('user-level API validates native application/platform and preserves signed 
 });
 
 test('user-level defaults select a unique scope and store IDs require an explicit iOS mapping', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([ios]) }, handler: () => json({ status: 200, ad_revenue_report_url: 'https://example/report' }) });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([ios]) }, handler: () => json({ status: 200, ad_revenue_report_url: 'https://example/report' }) });
   assert.equal((await f.get('/max/userAdRevenueReport?date=2026-01-01')).status, 200);
   assert.equal(f.calls[0].url.searchParams.get('application'), ios.package_name); assert.equal(f.calls[0].url.searchParams.get('platform'), 'ios');
   assert.equal((await f.get('/max/userAdRevenueReport?platform=ios&store_id=12345')).status, 200);
@@ -275,11 +275,11 @@ test('response buffer is bounded', async t => {
 test('per-key reporting quotas are independent of mediation and other consumers', async t => {
   let time = 0;
   const limited = entry([android], { rate_limits: { reporting: { requests: 1, window_seconds: 60 }, mediation: { requests: 2, window_seconds: 60 } } });
-  const f = await fixture(t, { accessKeys: { client: limited, other: limited }, now: () => time, handler: url => url.pathname.startsWith('/mediation/') ? json([android]) : report([android]) });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': limited, 'other-proxy-key-0123456789abcdef': limited }, now: () => time, handler: url => url.pathname.startsWith('/mediation/') ? json([android]) : report([android]) });
   const r = await f.get(); assert.equal(r.headers.get('x-ratelimit-remaining'), '0');
   const throttled = await f.get(); assert.equal(throttled.status, 429); assert.equal(throttled.headers.get('retry-after'), '60');
   assert.equal((await f.get('/mediation/v1/ad_units')).status, 200);
-  assert.equal((await f.get('/maxReport', { headers: { 'Api-Key': 'other' } })).status, 200);
+  assert.equal((await f.get('/maxReport', { headers: { 'Api-Key': 'other-proxy-key-0123456789abcdef' } })).status, 200);
   time = 60_000; assert.equal((await f.get()).status, 200);
 });
 
@@ -293,14 +293,14 @@ test('account mediation limit is 2000 per rolling hour across consumers', () => 
 
 test('atomic reload revokes immediately, rejects invalid configs and retains quota history', async t => {
   const f = await fixture(t); assert.equal((await f.get()).status, 200);
-  assert.throws(() => f.server.replaceAccessKeys({ client: ['legacy'] }));
+  assert.throws(() => f.server.replaceAccessKeys({ 'client-proxy-key-0123456789abcdef': ['legacy'] }));
   assert.equal((await f.get()).status, 200);
-  f.server.replaceAccessKeys({ client: entry([android], { revoked: true }) });
+  f.server.replaceAccessKeys({ 'client-proxy-key-0123456789abcdef': entry([android], { revoked: true }) });
   const r = await f.get(); assert.equal(r.status, 401); assert.match((await r.json()).error, /revoked/);
   assert.equal(f.calls.length, 2);
 });
 
-for (const suffix of ['api_key=client&api%5fkey=other', 'filter_package_name=com.example.a&filter_package_name=com.other.app', 'filter_package_name[]=com.other.app', 'Api_Key=other']) {
+for (const suffix of ['api_key=client-proxy-key-0123456789abcdef&api%5fkey=other', 'filter_package_name=com.example.a&filter_package_name=com.other.app', 'filter_package_name[]=com.other.app', 'Api_Key=other']) {
   test(`ambiguous authorization/scope rejected: ${suffix}`, async t => {
     const f = await fixture(t); assert.equal((await f.get('/maxReport?' + suffix)).status, 400); assert.equal(f.calls.length, 0);
   });
@@ -309,7 +309,7 @@ for (const suffix of ['api_key=client&api%5fkey=other', 'filter_package_name=com
 test('duplicate Api-Key headers are rejected', async t => {
   const f = await fixture(t);
   const status = await new Promise((resolve, reject) => {
-    const req = http.get(f.base + '/maxReport', { headers: { 'Api-Key': ['client', 'other'] } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    const req = http.get(f.base + '/maxReport', { headers: { 'Api-Key': ['client-proxy-key-0123456789abcdef', 'other-proxy-key-0123456789abcdef'] } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
     req.on('error', reject);
   });
   assert.equal(status, 400); assert.equal(f.calls.length, 0);
@@ -331,7 +331,7 @@ test('encoded mediation prefix still chooses the management credential', async t
 });
 
 test('future endpoint rows must expose identity instead of trusting unverified filters', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android], { endpoints: ['GET /future'] }) }, handler: () => json([{ amount: 123 }]) });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android], { endpoints: ['GET /future'] }) }, handler: () => json([{ amount: 123 }]) });
   assert.equal((await f.get('/future')).status, 502);
 });
 
@@ -364,7 +364,7 @@ test('oversized POST is rejected before the update is forwarded', async t => {
 test('incomplete POST times out without forwarding any update', { timeout: 3000 }, async t => {
   const f = await fixture(t, { timeoutMs: 60, handler: url => json([{ id: 'a', ...android }].slice(Number(url.searchParams.get('offset')))) });
   const status = await new Promise((resolve, reject) => {
-    const request = http.request(f.base + '/mediation/v1/ad_unit/a', { method: 'POST', headers: { 'Api-Key': 'client', 'Content-Length': '1000' } }, response => {
+    const request = http.request(f.base + '/mediation/v1/ad_unit/a', { method: 'POST', headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef', 'Content-Length': '1000' } }, response => {
       response.resume(); response.on('end', () => { request.destroy(); resolve(response.statusCode); });
     });
     request.on('error', reject); request.write('{');
@@ -373,7 +373,7 @@ test('incomplete POST times out without forwarding any update', { timeout: 3000 
 });
 
 test('internal ownership lookup consumes quota before the target request', async t => {
-  const f = await fixture(t, { accessKeys: { client: entry([android], { rate_limits: { mediation: { requests: 1, window_seconds: 60 } } }) }, handler: () => json([{ id: 'a', ...android }]) });
+  const f = await fixture(t, { accessKeys: { 'client-proxy-key-0123456789abcdef': entry([android], { rate_limits: { mediation: { requests: 1, window_seconds: 60 } } }) }, handler: () => json([{ id: 'a', ...android }]) });
   const r = await f.get('/mediation/v1/ad_unit/a');
   assert.equal(r.status, 429); assert.equal(f.calls.length, 1); assert.equal(r.headers.get('retry-after'), '60');
 });

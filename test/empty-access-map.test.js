@@ -11,12 +11,12 @@ async function serve(t, accessKeys) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
-  const requestNotGrantedPath = () => fetch(`http://127.0.0.1:${server.address().port}/not-granted`, { headers: { 'Api-Key': 'client' } });
+  const requestNotGrantedPath = () => fetch(`http://127.0.0.1:${server.address().port}/not-granted`, { headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef' } });
   return { server, requestNotGrantedPath };
 }
 
 test('reloading an empty map after removing the only key ends its access', async t => {
-  const { server, requestNotGrantedPath } = await serve(t, { client: entry });
+  const { server, requestNotGrantedPath } = await serve(t, { 'client-proxy-key-0123456789abcdef': entry });
   assert.equal((await requestNotGrantedPath()).status, 403);
   server.replaceAccessKeys({});
   const response = await requestNotGrantedPath();

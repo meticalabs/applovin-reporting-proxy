@@ -13,7 +13,7 @@ const entry = { apps: [{ platform: 'android', package_name: 'com.example.a' }], 
 test('CLI atomically reloads access on SIGHUP and keeps secrets out of parse errors', { timeout: 10000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'max-wrapper-cli-'));
   const path = join(directory, 'access-keys.json');
-  await writeFile(path, JSON.stringify({ client: entry }), { mode: 0o600 });
+  await writeFile(path, JSON.stringify({ 'client-proxy-key-0123456789abcdef': entry }), { mode: 0o600 });
   const reservation = createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
   const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
   const child = spawn(process.execPath, [fileURLToPath(new URL('../server.js', import.meta.url))], {
@@ -40,14 +40,14 @@ test('CLI atomically reloads access on SIGHUP and keeps secrets out of parse err
   const base = `http://127.0.0.1:${port}/proxy`;
   assert.equal((await fetch(base + '/_proxy/health')).status, 200);
   // No AppLovin requests: a valid key receives a local endpoint-scope denial.
-  assert.equal((await fetch(base + '/not-granted', { headers: { 'Api-Key': 'client' } })).status, 403);
-  await writeFile(path + '.new', JSON.stringify({ client: { ...entry, revoked: true } }), { mode: 0o600 });
+  assert.equal((await fetch(base + '/not-granted', { headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef' } })).status, 403);
+  await writeFile(path + '.new', JSON.stringify({ 'client-proxy-key-0123456789abcdef': { ...entry, revoked: true } }), { mode: 0o600 });
   await rename(path + '.new', path); child.kill('SIGHUP'); await message('Access configuration reloaded');
-  const revoked = await fetch(base + '/maxReport', { headers: { 'Api-Key': 'client' } });
+  const revoked = await fetch(base + '/maxReport', { headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef' } });
   assert.equal(revoked.status, 401); assert.match((await revoked.json()).error, /revoked/);
   await writeFile(path, '{"secret":"test-report-credential" invalid-json'); child.kill('SIGHUP');
   await message('Access configuration reload rejected');
-  assert.equal((await fetch(base + '/maxReport', { headers: { 'Api-Key': 'client' } })).status, 401);
+  assert.equal((await fetch(base + '/maxReport', { headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef' } })).status, 401);
   assert.ok(!chunks.join('').includes('test-report-credential'));
   assert.ok(!chunks.join('').includes('test-management-credential'));
 });

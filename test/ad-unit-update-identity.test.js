@@ -10,13 +10,13 @@ const json = value => new Response(JSON.stringify(value), { headers: { 'content-
 async function postUpdate(t, body, headers = {}) {
   const calls = [];
   const server = createProxy({ reportKey: 'real-report-secret', managementKey: 'real-management-secret',
-    accessKeys: { client: { apps: [{ platform: owned.platform, package_name: owned.package_name }], endpoints: ['POST /mediation/v1/ad_unit/{id}'] } },
+    accessKeys: { 'client-proxy-key-0123456789abcdef': { apps: [{ platform: owned.platform, package_name: owned.package_name }], endpoints: ['POST /mediation/v1/ad_unit/{id}'] } },
     fetchImpl: async (url, opts) => { calls.push({ url, ...opts }); return json(url.pathname.endsWith('/ad_units') ? [owned, victim].slice(Number(url.searchParams.get('offset'))) : owned); } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   const response = await fetch(`http://127.0.0.1:${server.address().port}/mediation/v1/ad_unit/owned1`,
-    { method: 'POST', body, headers: { 'Api-Key': 'client', 'Content-Type': 'application/json', ...headers } });
+    { method: 'POST', body, headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef', 'Content-Type': 'application/json', ...headers } });
   return { status: response.status, writes: calls.filter(call => call.method === 'POST') };
 }
 

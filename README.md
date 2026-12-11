@@ -30,7 +30,7 @@ Native statuses, fields and response envelopes are retained. JSON/CSV rows outsi
 
 ## Configure and run
 
-Get both credentials from your AppLovin account's Keys page. Supply them through your deployment's secret environment. Generate a separate random proxy key for each consumer, for example with `openssl rand -hex 32`.
+Get both credentials from your AppLovin account's Keys page. Supply them through your deployment's secret environment. Generate a separate random proxy key for each consumer, for example with `openssl rand -hex 32`. Keys shorter than 32 characters are rejected.
 
 ```sh
 cp access-keys.example.json access-keys.json

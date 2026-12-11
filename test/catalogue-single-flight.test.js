@@ -39,16 +39,16 @@ async function startWithHeldCatalogue(t, accessKeys, answerCatalogue) {
 }
 
 test('concurrent requests on an expired ownership cache share one catalogue read', async t => {
-  const f = await startWithHeldCatalogue(t, { client: { apps: [owned], endpoints } }, catalogueFromOffset);
-  const responses = await f.requestAllBeforeCatalogueAnswers(account.map(unit => [unit.id, 'client']));
+  const f = await startWithHeldCatalogue(t, { 'client-proxy-key-0123456789abcdef': { apps: [owned], endpoints } }, catalogueFromOffset);
+  const responses = await f.requestAllBeforeCatalogueAnswers(account.map(unit => [unit.id, 'client-proxy-key-0123456789abcdef']));
   assert.deepEqual(responses.map(response => response.status), [200, 200, 200, 200, 200]);
   assert.deepEqual(f.catalogueOffsets(), ['0', '5']);
 });
 
 test('an AppLovin refusal of the shared catalogue read reaches every waiting request', async t => {
-  const f = await startWithHeldCatalogue(t, { client: { apps: [owned], endpoints } },
+  const f = await startWithHeldCatalogue(t, { 'client-proxy-key-0123456789abcdef': { apps: [owned], endpoints } },
     () => json({ message: 'Too Many Requests' }, 429, { 'retry-after': '1800' }));
-  const responses = await f.requestAllBeforeCatalogueAnswers(account.map(unit => [unit.id, 'client']));
+  const responses = await f.requestAllBeforeCatalogueAnswers(account.map(unit => [unit.id, 'client-proxy-key-0123456789abcdef']));
   for (const response of responses) {
     assert.equal(response.status, 429);
     assert.equal(response.headers.get('retry-after'), '1800');
@@ -59,8 +59,8 @@ test('an AppLovin refusal of the shared catalogue read reaches every waiting req
 
 test('a waiting request does not inherit the local quota failure of the request that started the refresh', async t => {
   const starter = { apps: [owned], endpoints, rate_limits: { mediation: { requests: 1, window_seconds: 60 } } };
-  const f = await startWithHeldCatalogue(t, { starter, client: { apps: [owned], endpoints } }, catalogueFromOffset);
-  const [starterResponse, waiterResponse] = await f.requestAllBeforeCatalogueAnswers([['unit0', 'starter'], ['unit1', 'client']]);
+  const f = await startWithHeldCatalogue(t, { 'starter-proxy-key-0123456789abcdef': starter, 'client-proxy-key-0123456789abcdef': { apps: [owned], endpoints } }, catalogueFromOffset);
+  const [starterResponse, waiterResponse] = await f.requestAllBeforeCatalogueAnswers([['unit0', 'starter-proxy-key-0123456789abcdef'], ['unit1', 'client-proxy-key-0123456789abcdef']]);
   assert.equal(starterResponse.status, 429);
   assert.equal((await starterResponse.json()).upstreamStatus, undefined);
   assert.equal(waiterResponse.status, 200);

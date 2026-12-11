@@ -8,7 +8,7 @@ const owned = { platform: 'android', package_name: 'com.example.a' };
 async function requestWhileCatalogueThrottled(t, retryAfter) {
   const calls = [];
   const server = createProxy({ reportKey: 'report-secret', managementKey: 'management-secret',
-    accessKeys: { client: { apps: [owned], endpoints: ['GET /mediation/v1/ad_unit/{id}'] } },
+    accessKeys: { 'client-proxy-key-0123456789abcdef': { apps: [owned], endpoints: ['GET /mediation/v1/ad_unit/{id}'] } },
     fetchImpl: async url => {
       calls.push(url);
       return new Response('{"message":"Too Many Requests"}', { status: 429, headers: { 'content-type': 'application/json', 'retry-after': retryAfter } });
@@ -16,7 +16,7 @@ async function requestWhileCatalogueThrottled(t, retryAfter) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/mediation/v1/ad_unit/unit1`, { headers: { 'Api-Key': 'client' } });
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/mediation/v1/ad_unit/unit1`, { headers: { 'Api-Key': 'client-proxy-key-0123456789abcdef' } });
   return { response, calls };
 }
 

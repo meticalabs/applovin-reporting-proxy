@@ -9,7 +9,7 @@ async function fixture(t, handler, timeoutMs = 500) {
   const source = http.createServer(handler);
   source.listen(0, '127.0.0.1');
   await once(source, 'listening');
-  const proxy = createProxy({ accessKeys: { client: { apps: [{ platform: 'android', package_name: 'com.example.a' }], endpoints: ['GET /maxReport'] } }, reportKey: 'server-secret', managementKey: 'management-secret', timeoutMs,
+  const proxy = createProxy({ accessKeys: { 'client-proxy-key-0123456789abcdef': { apps: [{ platform: 'android', package_name: 'com.example.a' }], endpoints: ['GET /maxReport'] } }, reportKey: 'server-secret', managementKey: 'management-secret', timeoutMs,
     fetchImpl: (url, options) => {
       assert.equal(url.origin + url.pathname, 'https://r.applovin.com/maxReport');
       return fetch(`http://127.0.0.1:${source.address().port}${url.pathname}${url.search}`, options);
@@ -22,7 +22,7 @@ async function fixture(t, handler, timeoutMs = 500) {
       await new Promise(resolve => server.close(resolve));
     }
   });
-  const url = `http://127.0.0.1:${proxy.address().port}/maxReport?api_key=client&filter_package_name=com.example.a`;
+  const url = `http://127.0.0.1:${proxy.address().port}/maxReport?api_key=client-proxy-key-0123456789abcdef&filter_package_name=com.example.a`;
   return { source, proxy, url, request: init => fetch(url, init) };
 }
 
@@ -122,7 +122,7 @@ test('actual HTTP: raw invalid targets and key variants never reach upstream', {
   let calls = 0;
   const f = await fixture(t, (req, res) => { calls++; res.end('unexpected'); });
   const port = f.proxy.address().port;
-  const query = '?api_key=client&filter_package_name=com.example.a';
+  const query = '?api_key=client-proxy-key-0123456789abcdef&filter_package_name=com.example.a';
   for (const target of [
     'https://evil.example/maxReport' + query,
     '//evil.example/maxReport' + query,
