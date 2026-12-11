@@ -11,7 +11,7 @@ async function postUpdate(t, body, headers = {}) {
   const calls = [];
   const server = createProxy({ reportKey: 'real-report-secret', managementKey: 'real-management-secret',
     accessKeys: { client: { apps: [{ platform: owned.platform, package_name: owned.package_name }], endpoints: ['POST /mediation/v1/ad_unit/{id}'] } },
-    fetchImpl: async (url, opts) => { calls.push({ url, ...opts }); return json(url.pathname.endsWith('/ad_units') ? [owned, victim] : owned); } });
+    fetchImpl: async (url, opts) => { calls.push({ url, ...opts }); return json(url.pathname.endsWith('/ad_units') ? [owned, victim].slice(Number(url.searchParams.get('offset'))) : owned); } });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
