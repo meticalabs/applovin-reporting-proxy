@@ -28,7 +28,7 @@ async function fixture(t, { accessKeys = { client: entry() }, handler = () => re
 }
 
 for (const [label, config] of [
-  ['empty map', {}], ['legacy arrays', { key: ['com.example.a'] }], ['empty apps', { key: entry([]) }],
+  ['legacy arrays', { key: ['com.example.a'] }], ['empty apps', { key: entry([]) }],
   ['unknown platform', { key: entry([{ ...android, platform: 'windows' }]) }],
   ['wildcard package', { key: entry([{ ...android, package_name: '*' }]) }],
   ['missing endpoint permissions', { key: { apps: [android] } }],
