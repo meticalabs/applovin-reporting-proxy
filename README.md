@@ -13,7 +13,7 @@ The implementation uses Node.js 22 or newer, with no external dependencies, data
 | Method | Native path | Purpose |
 | --- | --- | --- |
 | GET | `/maxReport` | Revenue, eCPM, impressions and fill rate for the key's apps |
-| GET | `/max/userAdRevenueReport` | Per-user ad revenue for one configured app (requires a scoped key grant; see User-level report) |
+| GET | `/max/userAdRevenueReport` | Per-user, or with a separate grant per-impression, ad revenue for one configured app (requires a scoped key grant; see User-level report) |
 
 Report requests go to `https://r.applovin.com/maxReport`, authenticated with your **Report Key** in `api_key`. Any other method or path returns `403` for a valid key and is never forwarded.
 
@@ -71,12 +71,34 @@ Replace the key, package names and ad unit IDs with your own. The grant and the 
 - `app` must be one of the key's own app pairs. Only this app is requested.
 - `ad_unit_ids` lists the approved MAX ad unit IDs of that app (letters and digits, compared exactly). A report that contains any other ad unit is refused as a whole, so add a new ad unit here, and reload the configuration, before it serves traffic.
 - `columns` lists the CSV columns the consumer may receive, from `Ad Unit ID`, `Placement`, `IDFA`, `IDFV`, `User Id`, `Impressions` and `Revenue`. It must include `Ad Unit ID`. The device and user identifiers `IDFA`, `IDFV` and `User Id` are returned only if you list them; list them only after the app owner has explicitly approved sharing them with this consumer.
+- `impression_columns` (optional) allows impression-level reports for this key and app; see below. Without it, `aggregated=false` returns `403`.
 
-The caller sends `date` (`YYYY-MM-DD`). `aggregated`, `platform` and `application` may be sent, but only as `aggregated=true` and the configured platform and package name; other values return `400` or `403`, and other parameters return `400`. The proxy requests `https://r.applovin.com/max/userAdRevenueReport` for the configured app with `aggregated=true` (one row per user and ad unit) and your Report Key. AppLovin's reporting window (currently 45 days) and data availability (8 hours after the UTC day ends) apply.
+The caller sends `date` (`YYYY-MM-DD`). `aggregated`, `platform` and `application` may be sent, but only as `aggregated=true` or `aggregated=false` and the configured platform and package name; other values return `400` or `403`, and other parameters return `400`. Without `aggregated`, or with `aggregated=true`, the proxy requests `https://r.applovin.com/max/userAdRevenueReport` for the configured app with `aggregated=true` (one row per user and ad unit) and your Report Key. AppLovin's reporting window (currently 45 days) and data availability (8 hours after the UTC day ends) apply.
 
-AppLovin answers with a signed download link. The proxy does not return it. It downloads the file itself, only over HTTPS from `applovin-externalreports.s3.amazonaws.com`, without following redirects, within the same `UPSTREAM_TIMEOUT_MS` deadline. The JSON answer is limited to 64 KiB and the downloaded (decompressed) file to `MAX_USER_LEVEL_BYTES`; a larger file returns `502`. The file must be valid UTF-8 CSV with exactly the seven aggregated columns above. Every row must name one of the approved ad units and have an integer impression count and a numeric revenue. If any check fails, the whole request returns `502` and no rows are returned. Otherwise the response is `200` with `Content-Type: text/csv; charset=utf-8`, containing only the configured columns in the configured order.
+AppLovin answers with a signed download link. The proxy does not return it. It downloads the file itself, only over HTTPS from `applovin-externalreports.s3.amazonaws.com`, without following redirects, within the same `UPSTREAM_TIMEOUT_MS` deadline. The JSON answer is limited to 64 KiB and the downloaded (decompressed) file to `MAX_USER_LEVEL_BYTES`; a larger file returns `502`. The file must be valid UTF-8 CSV with exactly the seven aggregated columns above (or the impression columns below for `aggregated=false`). Every row must name one of the approved ad units and have a numeric revenue, and an aggregated row an integer impression count. If any check fails, the whole request returns `502` and no rows are returned. Otherwise the response is `200` with `Content-Type: text/csv; charset=utf-8`, containing only the configured columns in the configured order.
 
 This differs from AppLovin's native endpoint: callers receive the checked CSV directly, not JSON with `ad_revenue_report_url`. A consumer that expects the native JSON link must be changed. AppLovin error statuses (for example `400` or `429`) are kept, without the proxy-error marker, together with `Retry-After`; the native error body is replaced by a fixed JSON message. Each request uses the key's reporting quota.
+
+### Impression-level rows (`aggregated=false`)
+
+A key gets one row per impression only if its `user_level_report` also lists `impression_columns`, the impression-level columns the consumer may receive. This is a separate permission for the same key, app and approved ad units; keys without it keep the aggregated report only. Add it to the section and reload the configuration:
+
+```json
+"user_level_report": {
+  "app": { "platform": "android", "package_name": "com.example.game" },
+  "ad_unit_ids": ["0123456789abcdef"],
+  "columns": ["Ad Unit ID", "Impressions", "Revenue"],
+  "impression_columns": ["Date", "Ad Unit ID", "Ad Format", "Country", "Revenue"]
+}
+```
+
+`impression_columns` must include `Ad Unit ID` and may list `Date`, `Ad Unit ID`, `Ad Unit Name`, `Waterfall`, `Ad Format`, `Placement`, `Country`, `Device Type`, `IDFA`, `IDFV`, `User ID`, `Revenue`, `Ad Placement`, `Network` and `Custom Data`. As for aggregated reports, the identifiers `IDFA`, `IDFV` and `User ID` are returned only if listed and only after explicit approval; treat `Custom Data`, which the app's integration fills in, the same way.
+
+A request with `aggregated=false` asks AppLovin for the same app and date with `aggregated=false`, through the same link, host, deadline, size and one-export-at-a-time rules. The file must have the 13 columns of AppLovin's documented impression-level example (`Date` to `Ad Placement` above) and may also have `Network` and `Custom Data`, which AppLovin's field table lists but its example does not show. Header names are compared without case and surrounding spaces (the documented example writes ` Ad Placement` and `User ID`). Any other or missing column, a listed column that the file does not contain, a row for another ad unit, a non-numeric revenue or a `Date` not of the form `2026-12-01 15:53:07.39` refuses the whole request with `502`.
+
+Output for the consumer (for example a DataPipe loader): `200`, `Content-Type: text/csv; charset=utf-8`, a header row with the configured `impression_columns` in the configured order and spelling, then one row per impression with the values as AppLovin wrote them (`Date` as given, whose timezone AppLovin does not state; `Revenue` in USD; `Ad Format` such as `BANNER`, `INTER` or `REWARD`). Rows are not re-sorted or summed. Fields that contain a comma, quote or line break are quoted. A file with no impressions returns the header row only.
+
+Impression-level files are much larger than aggregated ones, one row per impression instead of per user. Raise `MAX_USER_LEVEL_BYTES` and the container memory accordingly (see below), or a large day returns `502`.
 
 Only one user-level export runs at a time in each proxy process, across all keys. While one is running, another valid user-level request returns `429` with `X-Proxy-Error: 1` and `Retry-After: 30`, without contacting AppLovin and without using quota; retry after that delay. Invalid requests are still answered with `400`/`403` first. `/maxReport` requests are not affected. The slot is freed when the export has finished and its response has been sent, has failed, or the client has disconnected.
 
@@ -175,7 +197,7 @@ Proxy-originated errors are JSON, with `X-Proxy-Error: 1`:
 | --- | --- |
 | `400` | Malformed or unsupported query, repeated parameter, missing `package_name`/`platform` columns or duplicate `Api-Key` header |
 | `401` | Key missing, unknown, revoked or expired; the message distinguishes these |
-| `403` | App pair, method or path outside scope, or a user-level platform/application that does not match the configuration |
+| `403` | App pair, method or path outside scope, a user-level platform/application that does not match the configuration, or `aggregated=false` without `impression_columns` |
 | `404` | Wrong base prefix or unknown reserved operational route |
 | `429` | Local per-key quota exceeded, or another user-level export is running |
 | `502` | Upstream unavailable/timed out, unreadable/unverifiable response, row without app identity, user-level link or file that fails its checks, protected credential echo or response buffer limit exceeded |

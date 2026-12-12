@@ -100,7 +100,7 @@ export function createProxy({ accessKeys, reportKey, basePath = '', timeoutMs = 
       }
 
       if (path === '/max/userAdRevenueReport') {
-        const search = userLevelQuery(permission.userLevel, query);
+        const { search, impressions } = userLevelQuery(permission.userLevel, query);
         controller.signal.throwIfAborted();
         if (userLevelExportRunning) {
           throw new ProxyError(429, 'A user-level export is already running', { 'Retry-After': USER_LEVEL_RETRY_SECONDS });
@@ -131,7 +131,7 @@ export function createProxy({ accessKeys, reportKey, basePath = '', timeoutMs = 
         if (download.status !== 200) {
           throw new ProxyError(502, 'User-level report download failed');
         }
-        const data = userLevelCsv(csv, permission.userLevel);
+        const data = userLevelCsv(csv, permission.userLevel, impressions);
         if (leaksCredential(data.toString('utf8'), [...secrets, link])) {
           throw new ProxyError(502, 'Upstream response contained a protected credential');
         }

@@ -113,7 +113,7 @@ test('keys without the grant, and other methods, are refused before any upstream
 });
 
 for (const [query, status] of [
-  ['', 400], ['date=2026-1-01', 400], ['date=2026-02-30', 400], ['date=2026-12-01&aggregated=false', 400],
+  ['', 400], ['date=2026-1-01', 400], ['date=2026-02-30', 400], ['date=2026-12-01&aggregated=yes', 400], ['date=2026-12-01&aggregated=false', 403],
   ['date=2026-12-01&store_id=123', 400], ['date=2026-12-01&columns=day', 400], ['date=2026-12-01&format=json', 400],
   ['date=2026-12-01&platform=ios', 403], ['date=2026-12-01&platform=Android', 403],
   ['date=2026-12-01&application=com.other.app', 403],
@@ -288,4 +288,91 @@ test('user-level requests use the key quota', async t => {
   const f = await fixture(t, { accessKeys: { [KEY]: entry({ rate_limits: { reporting: { requests: 1, window_seconds: 60 } } }) } });
   assert.equal((await f.get()).status, 200);
   await assertRefused(await f.get(), 429, f.calls, 2);
+});
+
+// Impression-level (aggregated=false) fixtures follow AppLovin's documented example header,
+// including its space before "Ad Placement". All values are synthetic.
+const IMPRESSION_HEADER = 'Date,Ad Unit ID,Ad Unit Name,Waterfall,Ad Format,Placement,Country,Device Type,IDFA,IDFV,User ID,Revenue, Ad Placement';
+const IMPRESSION_ROWS = [
+  `2026-12-01 15:53:07.39,${UNIT},test-banner,Default Waterfall,BANNER,home-screen,gb,PHONE,${ZERO_ID},,test-user-1,0.000079,test-placement-1`,
+  `2026-12-01 15:49:31.468,${UNIT_2},test-inter,Test Waterfall,INTER,"level, end",de,TABLET,${ZERO_ID},,test-user-2,0.006000,test-placement-2`,
+];
+const impressionCsv = (header = IMPRESSION_HEADER, rows = IMPRESSION_ROWS) => [header, ...rows].join('\n') + '\n';
+const IMPRESSION_COLUMNS = ['Date', 'Ad Unit ID', 'Ad Format', 'Placement', 'Country', 'Revenue'];
+const impressionKey = (columns = IMPRESSION_COLUMNS) => ({ [KEY]: entry({ user_level_report: settings({ impression_columns: columns }) }) });
+
+for (const [label, columns] of [
+  ['without Ad Unit ID', ['Date', 'Revenue']], ['with an unknown column', ['Ad Unit ID', 'Country Code']],
+  ['with an aggregated-only column', ['Ad Unit ID', 'Impressions']], ['with a repeated column', ['Ad Unit ID', 'Ad Unit ID']],
+  ['that are not a list', 'Ad Unit ID'], ['that are empty', []],
+]) test(`configuration rejects impression columns ${label}`, () => {
+  assert.throws(() => validateAccessKeys(impressionKey(columns)));
+});
+
+test('configuration accepts impression columns, including the optional Network and Custom Data', () => {
+  assert.doesNotThrow(() => validateAccessKeys(impressionKey(['Ad Unit ID', 'Network', 'Custom Data', 'Revenue'])));
+});
+
+test('aggregated=false returns one checked row per impression with only the granted impression columns', async t => {
+  const f = await fixture(t, { accessKeys: impressionKey(), download: () => csvResponse(impressionCsv()) });
+  const r = await f.get('date=2026-12-01&aggregated=false&platform=android');
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'text/csv; charset=utf-8');
+  const text = await r.text();
+  assert.equal(text, [
+    'Date,Ad Unit ID,Ad Format,Placement,Country,Revenue',
+    `2026-12-01 15:53:07.39,${UNIT},BANNER,home-screen,gb,0.000079`,
+    `2026-12-01 15:49:31.468,${UNIT_2},INTER,"level, end",de,0.006000`,
+  ].join('\n') + '\n');
+  assert.ok(!text.includes(ZERO_ID) && !text.includes('test-user') && !text.includes(LINK) && !text.includes(SECRET));
+  assert.equal(f.calls[0].url, `https://r.applovin.com/max/userAdRevenueReport?date=2026-12-01&platform=android&application=com.example.a&aggregated=false&api_key=${SECRET}`);
+  assert.equal(f.calls[1].url, LINK);
+});
+
+test('the default and aggregated=true keep the aggregated report for a key that also has impression columns', async t => {
+  const f = await fixture(t, { accessKeys: impressionKey() });
+  for (const query of ['date=2026-12-01', 'date=2026-12-01&aggregated=true']) {
+    const r = await f.get(query);
+    assert.equal(r.status, 200);
+    assert.equal((await r.text()).split('\n')[0], 'Ad Unit ID,Placement,Impressions,Revenue');
+  }
+  assert.ok(f.calls.filter(call => call.url.startsWith('https://r.applovin.com/')).every(call => call.url.includes('&aggregated=true&')));
+});
+
+for (const [label, header, rows, columns] of [
+  ['a header without the space before Ad Placement', IMPRESSION_HEADER.replace(', Ad Placement', ',Ad Placement'), IMPRESSION_ROWS, IMPRESSION_COLUMNS],
+  ['the User Id spelling of the aggregated report', IMPRESSION_HEADER.replace('User ID', 'User Id'), IMPRESSION_ROWS, IMPRESSION_COLUMNS],
+  ['the optional Network and Custom Data columns', `${IMPRESSION_HEADER},Network,Custom Data`, IMPRESSION_ROWS.map(row => `${row},TestNetwork,`), ['Ad Unit ID', 'Network', 'Revenue']],
+]) test(`impression reports accept ${label}`, async t => {
+  const f = await fixture(t, { accessKeys: impressionKey(columns), download: () => csvResponse(impressionCsv(header, rows)) });
+  const r = await f.get('date=2026-12-01&aggregated=false');
+  assert.equal(r.status, 200);
+  const lines = (await r.text()).trim().split('\n');
+  assert.equal(lines[0], columns.join(','));
+  assert.equal(lines.length, 3);
+});
+
+test('identifier columns are returned only when they are granted', async t => {
+  const f = await fixture(t, { accessKeys: impressionKey(['Ad Unit ID', 'User ID', 'Revenue']), download: () => csvResponse(impressionCsv()) });
+  const r = await f.get('date=2026-12-01&aggregated=false');
+  assert.equal(await r.text(), `Ad Unit ID,User ID,Revenue\n${UNIT},test-user-1,0.000079\n${UNIT_2},test-user-2,0.006000\n`);
+});
+
+for (const [label, body, columns] of [
+  ['a row for an unapproved ad unit', impressionCsv(IMPRESSION_HEADER, [IMPRESSION_ROWS[0], IMPRESSION_ROWS[1].replace(UNIT_2, STRANGER_UNIT)]), IMPRESSION_COLUMNS],
+  ['an unknown column', impressionCsv(`${IMPRESSION_HEADER},Country Code`, IMPRESSION_ROWS.map(row => `${row},GB`)), IMPRESSION_COLUMNS],
+  ['a missing documented column', impressionCsv(IMPRESSION_HEADER.replace('Waterfall,', ''), IMPRESSION_ROWS.map(row => row.replace(/,(Default|Test) Waterfall/, ''))), IMPRESSION_COLUMNS],
+  ['a granted optional column that is absent', impressionCsv(), ['Ad Unit ID', 'Network']],
+  ['a malformed impression time', impressionCsv(IMPRESSION_HEADER, [IMPRESSION_ROWS[0].replace('2026-12-01 15:53:07.39', '01/12/2026')]), IMPRESSION_COLUMNS],
+  ['a non-numeric revenue', impressionCsv(IMPRESSION_HEADER, [IMPRESSION_ROWS[0].replace('0.000079', 'n/a')]), IMPRESSION_COLUMNS],
+  ['a short row', impressionCsv(IMPRESSION_HEADER, [IMPRESSION_ROWS[0].replace(',test-placement-1', '')]), IMPRESSION_COLUMNS],
+  ['an aggregated file', [HEADER, ...ROWS].join('\n') + '\n', IMPRESSION_COLUMNS],
+]) test(`impression report fails closed on ${label}`, async t => {
+  const f = await fixture(t, { accessKeys: impressionKey(columns), download: () => csvResponse(body) });
+  await assertRefused(await f.get('date=2026-12-01&aggregated=false'), 502, f.calls, 2);
+});
+
+test('an impression file is refused as an aggregated report', async t => {
+  const f = await fixture(t, { accessKeys: impressionKey(), download: () => csvResponse(impressionCsv()) });
+  await assertRefused(await f.get(), 502, f.calls, 2);
 });
